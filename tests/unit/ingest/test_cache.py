@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import threading
@@ -62,6 +63,14 @@ class _WritingAdapter:
         return common.write_tables(
             out_dir, {"demo": pl.DataFrame({"x": [1, 2]})}
         )
+
+
+class _WarningAdapter(_WritingAdapter):
+    def ingest(
+        self, artifact: models.TraceArtifact, out_dir: pathlib.Path
+    ) -> dict[str, pathlib.Path]:
+        cache.warn("demo: no step markers")
+        return super().ingest(artifact, out_dir)
 
 
 class _RacingAdapter:
@@ -174,6 +183,42 @@ def test_ingest_replaces_an_entry_with_missing_tables(
         '{"tables": {"demo": "demo.parquet"}}'
     )
     paths = store.get_or_ingest(_artifact(), _WritingAdapter())
+    assert pl.read_parquet(paths["demo"])["x"].to_list() == [1, 2]
+
+
+def test_cached_entry_repeats_the_warnings_of_its_adapter(
+    tmp_path: pathlib.Path,
+) -> None:
+    for _ in range(3):
+        store = cache.CacheStore(tmp_path)
+        with pytest.warns(RuntimeWarning) as caught:
+            store.get_or_ingest(_artifact(), _WarningAdapter())
+        assert [str(w.message) for w in caught] == ["demo: no step markers"]
+
+
+@pytest.mark.filterwarnings("error")
+def test_warnings_stay_with_the_entry_that_raised_them(
+    tmp_path: pathlib.Path,
+) -> None:
+    store = cache.CacheStore(tmp_path)
+    quiet = models.TraceArtifact(format="fake", paths=(), digest="cd" * 16)
+    with pytest.warns(RuntimeWarning, match="no step markers"):
+        store.get_or_ingest(_artifact(), _WarningAdapter())
+    store.get_or_ingest(quiet, _WritingAdapter())
+    store.get_or_ingest(quiet, _WritingAdapter())
+
+
+@pytest.mark.filterwarnings("error")
+def test_entry_without_saved_warnings_is_still_read(
+    tmp_path: pathlib.Path,
+) -> None:
+    store = cache.CacheStore(tmp_path)
+    store.get_or_ingest(_artifact(), _WritingAdapter())
+    meta_path = store.entry_dir(_DIGEST) / "_meta.json"
+    meta = json.loads(meta_path.read_text())
+    del meta["warnings"]
+    meta_path.write_text(json.dumps(meta))
+    paths = store.get_or_ingest(_artifact(), _FailingAdapter())
     assert pl.read_parquet(paths["demo"])["x"].to_list() == [1, 2]
 
 

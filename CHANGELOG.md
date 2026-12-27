@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The warning that a trace has no step markers only appeared the first time the trace was read. Once its tables were in the cache, nothing said that the steps were guessed or that the whole trace counted as one step. The JAX warning about HLO modules that cannot be read was lost the same way. Warnings are now saved with the cached tables and repeated on every run. The nsys adapter's version is now 2.12 and the jax adapter's 2.6, so their traces are ingested again once (#145).
+
 - CPU hotspot tables overstated functions and modules that appeared in only some trials. Their time and counts now include zero for trials that recorded the metric without that function or module (#51).
 
 - Collectives in JAX traces had 0 bytes and no group, so they had no bandwidth, and a collective over part of the devices was treated as one over all of them. An allreduce between 2 of 8 devices got the bus-bandwidth factor of 8 (1.75 instead of 1), and wait skew compared calls of different groups. The size, data type, group and group size now come from the compiled programs in the `.xplane.pb` file, which must be next to the `.trace.json.gz` file, where JAX writes it. Without it they stay empty (#82).

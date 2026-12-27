@@ -191,6 +191,9 @@ class TraceAdapter(Protocol):
     ) -> dict[str, pathlib.Path]:
         """Converts an artifact's trace files into Parquet tables.
 
+        Warn about the trace with ``cta.ingest.cache.warn``, which repeats the
+        warning when the tables are read from the cache.
+
         Args:
             artifact: The trace files to read.
             out_dir: Directory to write the tables to.

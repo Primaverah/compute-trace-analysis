@@ -93,9 +93,7 @@ def _roofline_table(kernels: pl.DataFrame) -> pl.DataFrame:
             "dram_throughput_pct",
         )
         .sort(
-            "duration_us",
-            "canonical_name",
-            "op_family",
+            ["duration_us", "canonical_name", "op_family"],
             descending=[True, False, False],
         )
     )
@@ -112,10 +110,7 @@ def _findings_table(findings: list[pl.DataFrame]) -> pl.DataFrame:
             pl.col("speedup_pct").max().alias("max_speedup_pct"),
         )
         .sort(
-            "kernels",
-            "rule",
-            "title",
-            "level",
+            ["kernels", "rule", "title", "level"],
             descending=[True, False, False, False],
         )
     )

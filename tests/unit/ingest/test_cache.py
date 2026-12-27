@@ -186,26 +186,16 @@ def test_ingest_replaces_an_entry_with_missing_tables(
     assert pl.read_parquet(paths["demo"])["x"].to_list() == [1, 2]
 
 
-def test_cached_entry_repeats_the_warnings_of_its_adapter(
+def test_cached_entry_repeats_only_the_warnings_of_its_adapter(
     tmp_path: pathlib.Path,
 ) -> None:
+    quiet = models.TraceArtifact(format="fake", paths=(), digest="cd" * 16)
     for _ in range(3):
         store = cache.CacheStore(tmp_path)
         with pytest.warns(RuntimeWarning) as caught:
             store.get_or_ingest(_artifact(), _WarningAdapter())
+            store.get_or_ingest(quiet, _WritingAdapter())
         assert [str(w.message) for w in caught] == ["demo: no step markers"]
-
-
-@pytest.mark.filterwarnings("error")
-def test_warnings_stay_with_the_entry_that_raised_them(
-    tmp_path: pathlib.Path,
-) -> None:
-    store = cache.CacheStore(tmp_path)
-    quiet = models.TraceArtifact(format="fake", paths=(), digest="cd" * 16)
-    with pytest.warns(RuntimeWarning, match="no step markers"):
-        store.get_or_ingest(_artifact(), _WarningAdapter())
-    store.get_or_ingest(quiet, _WritingAdapter())
-    store.get_or_ingest(quiet, _WritingAdapter())
 
 
 @pytest.mark.filterwarnings("error")

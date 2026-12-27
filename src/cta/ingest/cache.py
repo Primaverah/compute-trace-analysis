@@ -1,8 +1,7 @@
 """Content-addressed Parquet cache and per-run in-memory table session.
 
 Each artifact is ingested once per content digest. An entry directory holds
-one Parquet file per table plus a ``_meta.json`` that lists them, and the
-warnings of the adapter, which are repeated on every read. During a
+one Parquet file per table plus a ``_meta.json`` that lists them. During a
 comparison run, :func:`table_session` caches freshly ingested and loaded
 Polars DataFrames in RAM so multiple aspects share them without re-reading
 Parquet files from disk.
@@ -161,17 +160,6 @@ def warn(message: str) -> None:
     warnings.warn(message, RuntimeWarning, stacklevel=1)
 
 
-@contextlib.contextmanager
-def _recorded_warnings() -> Iterator[list[str]]:
-    """Collects the messages passed to :func:`warn` in the enclosed block."""
-    messages: list[str] = []
-    token = _INGEST_WARNINGS.set(messages)
-    try:
-        yield messages
-    finally:
-        _INGEST_WARNINGS.reset(token)
-
-
 def compute_artifact_digest(
     artifact: models.TraceArtifact,
     adapter_version: str,
@@ -244,7 +232,6 @@ class CacheStore:
     ) -> dict[str, pathlib.Path]:
         """Returns the artifact's cached tables, ingesting them on a miss.
 
-        A hit repeats the warnings that the adapter gave with :func:`warn`.
         The adapter writes into a private staging directory next to the
         entry. Its tables are then moved into the entry one by one and
         ``_meta.json`` is written last, so another process sharing the cache
@@ -268,9 +255,10 @@ class CacheStore:
                     prefix=f".{digest}.tmp.", dir=target_dir.parent
                 )
             )
+            recorded: list[str] = []
+            token = _INGEST_WARNINGS.set(recorded)
             try:
-                with _recorded_warnings() as messages:
-                    ingested_paths = adapter.ingest(artifact, stage_dir)
+                ingested_paths = adapter.ingest(artifact, stage_dir)
                 entry = _read_entry(target_dir)
                 if entry is not None:
                     cached_paths, _ = entry
@@ -280,11 +268,12 @@ class CacheStore:
                     artifact,
                     adapter,
                     ingested_paths,
-                    messages,
+                    recorded,
                     stage_dir,
                     target_dir,
                 )
             finally:
+                _INGEST_WARNINGS.reset(token)
                 shutil.rmtree(stage_dir, ignore_errors=True)
 
     def status(self) -> dict[str, int]:

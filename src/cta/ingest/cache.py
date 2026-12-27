@@ -19,6 +19,7 @@ import shutil
 import tempfile
 import threading
 from typing import Any
+import warnings
 
 import orjson
 import polars as pl
@@ -139,6 +140,26 @@ def active_session() -> TableSession | None:
     return _ACTIVE_SESSION.get()
 
 
+_INGEST_WARNINGS: contextvars.ContextVar[list[str] | None] = (
+    contextvars.ContextVar("cta_ingest_warnings", default=None)
+)
+
+
+def warn(message: str) -> None:
+    """Issues a RuntimeWarning about a trace.
+
+    Adapters use this instead of ``warnings.warn``. The warning is saved with
+    the tables and repeated whenever they are read from the cache.
+
+    Args:
+        message: The warning text.
+    """
+    recorded = _INGEST_WARNINGS.get()
+    if recorded is not None:
+        recorded.append(message)
+    warnings.warn(message, RuntimeWarning, stacklevel=1)
+
+
 def compute_artifact_digest(
     artifact: models.TraceArtifact,
     adapter_version: str,
@@ -221,8 +242,11 @@ class CacheStore:
         )
         with self._lock_for(digest):
             target_dir = self.entry_dir(digest)
-            cached_paths = _read_entry(target_dir)
-            if cached_paths is not None:
+            entry = _read_entry(target_dir)
+            if entry is not None:
+                cached_paths, messages = entry
+                for message in messages:
+                    warn(message)
                 return cached_paths
 
             target_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -231,16 +255,25 @@ class CacheStore:
                     prefix=f".{digest}.tmp.", dir=target_dir.parent
                 )
             )
+            recorded: list[str] = []
+            token = _INGEST_WARNINGS.set(recorded)
             try:
                 ingested_paths = adapter.ingest(artifact, stage_dir)
-                cached_paths = _read_entry(target_dir)
-                if cached_paths is not None:
+                entry = _read_entry(target_dir)
+                if entry is not None:
+                    cached_paths, _ = entry
                     _rekey_session(ingested_paths, cached_paths)
                     return cached_paths
                 return _publish(
-                    artifact, adapter, ingested_paths, stage_dir, target_dir
+                    artifact,
+                    adapter,
+                    ingested_paths,
+                    recorded,
+                    stage_dir,
+                    target_dir,
                 )
             finally:
+                _INGEST_WARNINGS.reset(token)
                 shutil.rmtree(stage_dir, ignore_errors=True)
 
     def status(self) -> dict[str, int]:
@@ -272,7 +305,10 @@ def _referenced_paths(
     return list(referenced(artifact))
 
 
-def _read_entry(target_dir: pathlib.Path) -> dict[str, pathlib.Path] | None:
+def _read_entry(
+    target_dir: pathlib.Path,
+) -> tuple[dict[str, pathlib.Path], list[str]] | None:
+    """Returns the tables and warnings of an entry, or None if incomplete."""
     meta_path = target_dir / "_meta.json"
     try:
         meta = orjson.loads(meta_path.read_bytes())
@@ -280,10 +316,11 @@ def _read_entry(target_dir: pathlib.Path) -> dict[str, pathlib.Path] | None:
             name: target_dir / file_name
             for name, file_name in meta["tables"].items()
         }
+        messages = [str(message) for message in meta.get("warnings", [])]
     except (ValueError, KeyError, AttributeError, TypeError, OSError):
         return None
     if cached_paths and all(path.exists() for path in cached_paths.values()):
-        return cached_paths
+        return cached_paths, messages
     return None
 
 
@@ -291,6 +328,7 @@ def _publish(
     artifact: models.TraceArtifact,
     adapter: plugins.TraceAdapter,
     ingested_paths: dict[str, pathlib.Path],
+    messages: list[str],
     stage_dir: pathlib.Path,
     target_dir: pathlib.Path,
 ) -> dict[str, pathlib.Path]:
@@ -317,6 +355,7 @@ def _publish(
                 "world_size": artifact.world_size,
                 "sources": [str(path) for path in artifact.paths],
                 "tables": file_names,
+                "warnings": messages,
             },
             option=orjson.OPT_INDENT_2,
         )

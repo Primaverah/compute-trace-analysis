@@ -56,7 +56,7 @@ def _roofline_table(kernels: pl.DataFrame) -> pl.DataFrame:
         kernels: Concatenated ``ncu_kernels`` tables of one group.
 
     Returns:
-        One row per (``canonical_name``, ``op_family``).
+        One row per (``canonical_name``, ``op_family``), longest first.
     """
     return (
         kernels.group_by(["canonical_name", "op_family"])
@@ -92,6 +92,10 @@ def _roofline_table(kernels: pl.DataFrame) -> pl.DataFrame:
             "sm_throughput_pct",
             "dram_throughput_pct",
         )
+        .sort(
+            ["duration_us", "canonical_name", "op_family"],
+            descending=[True, False, False],
+        )
     )
 
 
@@ -105,7 +109,10 @@ def _findings_table(findings: list[pl.DataFrame]) -> pl.DataFrame:
             pl.len().alias("kernels"),
             pl.col("speedup_pct").max().alias("max_speedup_pct"),
         )
-        .sort("kernels", descending=True)
+        .sort(
+            ["kernels", "rule", "title", "level"],
+            descending=[True, False, False, False],
+        )
     )
 
 

@@ -459,6 +459,21 @@ def test_steps_inferred_from_module_runs_with_warning(
     assert (tables["kernels"]["step"] >= 0).all()
 
 
+def test_warnings_come_back_from_the_cache(tmp_path: pathlib.Path) -> None:
+    events = _trace_events(has_step_annotations=False)
+    trace = _write_trace(tmp_path / "run" / "h.trace.json.gz", events)
+    (trace.parent / "h.xplane.pb").write_bytes(_hlo_plane()[:-9])
+    seen = []
+    for _ in range(2):
+        with pytest.warns(RuntimeWarning) as caught:
+            cta.analyze(trace.parent, cache_dir=tmp_path / "cache")
+        seen.append(sorted(str(w.message) for w in caught))
+    assert seen[0] == seen[1]
+    assert len(seen[0]) == 2
+    assert "no jax.profiler.StepTraceAnnotation step markers" in seen[0][0]
+    assert "cannot read the HLO modules" in seen[0][1]
+
+
 def test_ops_belong_to_the_step_that_launched_them(
     tmp_path: pathlib.Path,
 ) -> None:

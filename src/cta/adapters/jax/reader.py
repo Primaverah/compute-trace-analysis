@@ -29,7 +29,6 @@ import itertools
 import pathlib
 import re
 from typing import Any
-import warnings
 import zlib
 
 import numpy as np
@@ -46,6 +45,7 @@ from cta.analysis import alignment
 from cta.analysis import intervals
 from cta.analysis import network
 from cta.analysis import step_slicing
+from cta.ingest import cache
 
 _XPLANE_SUFFIXES = (".xplane.pb.gz", ".xplane.pb")
 _HOST_TRACE_SUFFIX = ".trace.json.gz"
@@ -193,16 +193,14 @@ def _read_programs(path: pathlib.Path | None) -> _hlo.Programs:
         try:
             return _hlo.read_programs(path)
         except (RuntimeError, ValueError) as error:
-            warnings.warn(
+            cache.warn(
                 f"{path.name}: cannot read the HLO modules ({error}); "
-                "collectives have no message size or replica group.",
-                RuntimeWarning,
-                stacklevel=3,
+                "collectives have no message size or replica group."
             )
     return _hlo.Programs({}, None)
 
 
-@plugins.register_adapter("jax", version="2.5")
+@plugins.register_adapter("jax", version="2.6")
 class JaxAdapter:
     """Reads JAX profiler traces into kernels, steps and runtime tables.
 
@@ -212,7 +210,7 @@ class JaxAdapter:
     """
 
     format_name = "jax"
-    version = "2.5"
+    version = "2.6"
 
     def detect(self, path: pathlib.Path) -> bool:
         """Checks whether a file is a JAX/XProf or Perfetto profiler trace.
@@ -578,13 +576,11 @@ def _ingest_shard(
     elif not row_count:
         step_spans = []
     else:
-        warnings.warn(
+        cache.warn(
             f"{source}: no jax.profiler.StepTraceAnnotation step markers; "
             "each host-side execution of the busiest jitted module is "
             "treated as a step (mark steps with "
-            "StepTraceAnnotation(name, step_num=i) for exact boundaries).",
-            RuntimeWarning,
-            stacklevel=3,
+            "StepTraceAnnotation(name, step_num=i) for exact boundaries)."
         )
         step_spans = _infer_module_steps(
             names,

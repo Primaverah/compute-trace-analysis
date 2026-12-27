@@ -16,7 +16,6 @@ import shutil
 import sqlite3
 import subprocess
 from typing import Any, NamedTuple
-import warnings
 
 import numpy as np
 import polars as pl
@@ -31,6 +30,7 @@ from cta.adapters.nsys import network_ops
 from cta.analysis import alignment
 from cta.analysis import intervals
 from cta.analysis import network
+from cta.ingest import cache
 
 # Step ranges of one report, before duration and rank are added.
 _STEP_RANGES_SCHEMA = {
@@ -684,12 +684,10 @@ def _ingest_process(
 
     has_steps = steps.height > 0
     if not has_steps and kernels.height:
-        warnings.warn(
+        cache.warn(
             f"{db_path.name}: no NVTX step markers (e.g. 'ProfilerStep#N'); "
             "the whole trace is treated as one step, "
-            "so --warmup-steps/--max-steps have no effect.",
-            RuntimeWarning,
-            stacklevel=2,
+            "so --warmup-steps/--max-steps have no effect."
         )
         steps = pl.DataFrame(
             {
@@ -738,7 +736,7 @@ def _ingest_process(
     }
 
 
-@plugins.register_adapter("nsys", version="2.11")
+@plugins.register_adapter("nsys", version="2.12")
 class NsysAdapter:
     """Reads Nsight Systems reports and SQLite exports, one per rank.
 
@@ -748,7 +746,7 @@ class NsysAdapter:
     """
 
     format_name = "nsys"
-    version = "2.11"
+    version = "2.12"
 
     def detect(self, path: pathlib.Path) -> bool:
         """Returns whether a file is an Nsight Systems report or export.

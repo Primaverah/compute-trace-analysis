@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A Chakra attribute that should be a number but was not, such as the text `abc`, a NaN or a list, was read as 0. A send with such a `comm_dst` went to rank 0, and such a `comm_size` hid a good `tensor_size`. These attributes now count as missing. Text after a NUL byte was ignored, so `42\0junk` was read as 42, and text or a float above the signed 64-bit range became 2^63 - 1 or 0. Numbers up to 2^64 - 1 are now exact. A larger `comm_size`, `tensor_size` or `num_ops` is an error that names the node, and a larger rank or tag is capped like other large integers. A `pg_name` stored as bytes is now read as text instead of `0`. The chakra adapter's version is now 1.5, so its traces are ingested again once (#30).
+
 - A field number of 2^32 or more in a Chakra `.et`, `.xplane.pb` or `.pftrace` file was cut to its low 32 bits, so field 2^32 + 1 of a damaged file was read as field 1 and could set a node id or a timestamp. Numbers from 2^29, the first that protobuf does not allow, to 2^32 - 1 were skipped. Such a file is now an error (#30).
 
 - Rows with the same value came out in a different order on each run, so two JSON reports of the same traces could differ. In one TensorRT comparison 59 of the 187 rows of `by_layer` could move. The hotspot tables of the `cpu` aspect and the `roofline_<label>` tables changed order as well. The `share_pct` of a single run could differ in its last digits, because the total was added up in that changing order. Rows with equal values are now sorted by name, `roofline_<label>` by kernel time and the `matrix_<label>` tables of `traffic_matrix` by rank, and the total is added up in name order (#146).

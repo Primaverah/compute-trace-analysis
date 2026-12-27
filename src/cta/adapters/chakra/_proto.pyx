@@ -4,7 +4,7 @@
 from libc.math cimport fabs, isfinite
 from libc.stdint cimport int32_t, int64_t, uint8_t, uint32_t, uint64_t
 from libc.stdio cimport snprintf
-from libc.stdlib cimport calloc, free, malloc, realloc, strtoll
+from libc.stdlib cimport calloc, free, malloc, realloc
 from libc.string cimport memcmp, memcpy, memset
 
 import numpy as np
@@ -14,6 +14,7 @@ cnp.import_array()
 
 cdef uint64_t _TAG_MAX = 0xFFFFFFFFULL
 cdef uint64_t _U32_MAX = 0xFFFFFFFFULL
+cdef uint64_t _U64_MAX = 0xFFFFFFFFFFFFFFFFULL
 cdef uint64_t _I32_MAX = 0x7FFFFFFFULL
 cdef uint64_t _I32_MIN_MAG = 0x80000000ULL
 
@@ -22,21 +23,25 @@ cdef enum _ChakraErr:
     _CERR_OOM = 1
     _CERR_META = 2
     _CERR_NODE = 3
+    _CERR_RANGE = 4
 
 cdef struct _WideInt:
     bint is_neg
+    bint too_big  # above UINT64_MAX; mag is then UINT64_MAX
     uint64_t mag
 
 
 cdef inline _WideInt _wide_zero() noexcept nogil:
     cdef _WideInt w
     w.is_neg = False
+    w.too_big = False
     w.mag = 0
     return w
 
 
 cdef inline _WideInt _wide_i64(int64_t v) noexcept nogil:
     cdef _WideInt w
+    w.too_big = False
     if v < 0:
         w.is_neg = True
         w.mag = (<uint64_t>(-(v + 1))) + 1ULL
@@ -49,6 +54,7 @@ cdef inline _WideInt _wide_i64(int64_t v) noexcept nogil:
 cdef inline _WideInt _wide_u64(uint64_t v) noexcept nogil:
     cdef _WideInt w
     w.is_neg = False
+    w.too_big = False
     w.mag = v
     return w
 
@@ -82,20 +88,39 @@ cdef inline size_t _wide_to_buf(_WideInt w, char* buf, size_t cap) noexcept nogi
     return <size_t>n if n > 0 else 0
 
 
-cdef inline _WideInt _text_as_int(
-    const unsigned char* s, size_t n
+cdef bint _text_as_int(
+    const unsigned char* s, size_t n, _WideInt* out
 ) noexcept nogil:
-    cdef char tmp[32]
-    cdef char* endptr = NULL
-    cdef long long v
-    if n == 0 or n > 30:
-        return _wide_zero()
-    memcpy(tmp, s, n)
-    tmp[n] = 0
-    v = strtoll(tmp, &endptr, 10)
-    if endptr != NULL and endptr[0] == 0:
-        return _wide_i64(<int64_t>v)
-    return _wide_zero()
+    """Reads ``-?[0-9]+``; returns False if the text is anything else."""
+    cdef bint is_neg = n > 0 and s[0] == 45
+    cdef bint fits = True
+    cdef size_t i = 1 if is_neg else 0
+    cdef uint64_t mag = 0
+    cdef unsigned char digit
+    if i == n:
+        return False
+    while i < n:
+        if not 48 <= s[i] <= 57:
+            return False
+        digit = s[i] - 48
+        fits = fits and mag <= (_U64_MAX - digit) // 10
+        mag = mag * 10 + digit if fits else _U64_MAX
+        i += 1
+    out.is_neg = is_neg
+    out.too_big = not fits and not is_neg
+    out.mag = mag
+    return True
+
+
+cdef bint _double_as_int(double v, _WideInt* out) noexcept nogil:
+    """Truncates a double; returns False if it is not finite."""
+    cdef bint fits = fabs(v) < 18446744073709551616.0
+    if not isfinite(v):
+        return False
+    out.is_neg = v < 0
+    out.too_big = not fits and v > 0
+    out.mag = <uint64_t>fabs(v) if fits else _U64_MAX
+    return True
 
 
 cdef inline uint8_t _op_class_of(int64_t node_type) noexcept nogil:
@@ -561,18 +586,12 @@ cdef bint _parse_attr(
     if name_len < 7 or name_len > 11:
         return True
 
-    cdef _WideInt as_int
-    if val_kind == 1:
-        as_int = int_val
-    elif val_kind == 2:
-        if isfinite(flt_val) and fabs(flt_val) < 9.2e18:
-            as_int = _wide_i64(<int64_t>flt_val)
-        else:
-            as_int = _wide_zero()
+    cdef _WideInt as_int = int_val
+    cdef bint is_number = val_kind == 1
+    if val_kind == 2:
+        is_number = _double_as_int(flt_val, &as_int)
     elif val_kind == 3 or val_kind == 4:
-        as_int = _text_as_int(str_ptr, str_len)
-    else:
-        as_int = _wide_zero()
+        is_number = _text_as_int(str_ptr, str_len, &as_int)
 
     if name_len == 9 and memcmp(name_ptr, b"comm_type", 9) == 0:
         out.comm_type_is_int = (val_kind == 1)
@@ -580,6 +599,18 @@ cdef bint _parse_attr(
         out.comm_type_int = int_val if val_kind == 1 else _wide_zero()
         out.comm_type_ptr = str_ptr if val_kind == 3 else NULL
         out.comm_type_len = str_len if val_kind == 3 else 0
+    elif name_len == 7 and memcmp(name_ptr, b"pg_name", 7) == 0:
+        if val_kind == 3 or val_kind == 4:
+            out.has_pg_name = True
+            out.pg_name_is_text = True
+            out.pg_name_ptr = str_ptr
+            out.pg_name_len = str_len
+        elif is_number:
+            out.has_pg_name = True
+            out.pg_name_is_text = False
+            out.pg_name_int = as_int
+    elif not is_number:
+        return True
     elif name_len == 9 and memcmp(name_ptr, b"comm_size", 9) == 0:
         out.has_comm_size = True
         out.comm_size = as_int
@@ -596,12 +627,6 @@ cdef bint _parse_attr(
         out.tag = as_int
     elif name_len == 7 and memcmp(name_ptr, b"num_ops", 7) == 0:
         out.num_ops = as_int
-    elif name_len == 7 and memcmp(name_ptr, b"pg_name", 7) == 0:
-        out.has_pg_name = True
-        out.pg_name_is_text = (val_kind == 3)
-        out.pg_name_ptr = str_ptr if val_kind == 3 else NULL
-        out.pg_name_len = str_len if val_kind == 3 else 0
-        out.pg_name_int = as_int
     return True
 
 
@@ -890,6 +915,7 @@ def parse_file(
     cdef size_t node_name_len
     cdef _NodeAttrs attrs
     cdef _WideInt chosen_size, def_src, def_dst
+    cdef const char* range_name = b""
     cdef int32_t name_code, ct_code, pg_code
     cdef char pg_tmp[40]
     cdef size_t pg_tmp_len
@@ -1017,10 +1043,19 @@ def parse_file(
                 op_class = _op_class_of(node_type)
                 if attrs.has_comm_size:
                     chosen_size = attrs.comm_size
+                    range_name = b"comm_size"
                 elif attrs.has_tensor_size:
                     chosen_size = attrs.tensor_size
+                    range_name = b"tensor_size"
                 else:
                     chosen_size = _wide_zero()
+                if chosen_size.too_big:
+                    err = _CERR_RANGE
+                    break
+                if attrs.num_ops.too_big:
+                    range_name = b"num_ops"
+                    err = _CERR_RANGE
+                    break
                 size_b = _clamp_u64(chosen_size)
                 if node_type == 8 and size_b == 0:
                     size_b = storage_b
@@ -1085,6 +1120,11 @@ def parse_file(
             raise ValueError(f"{path}: truncated or corrupt Chakra metadata")
         if err == _CERR_NODE:
             raise ValueError(f"{path}: truncated or corrupt Chakra node")
+        if err == _CERR_RANGE:
+            raise ValueError(
+                f"{path}: {range_name.decode()} of node {node_id} "
+                "does not fit in 64 bits"
+            )
 
         return {
             "rank": int(rank),

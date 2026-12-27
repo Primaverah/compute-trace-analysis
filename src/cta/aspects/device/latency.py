@@ -19,6 +19,7 @@ from cta.analysis import step_slicing
     required_formats=step_slicing.TIMELINE_FORMATS,
     any_of_formats=True,
     required_tables=("steps",),
+    run_time_metrics=("mean_step_ms", "throughput_per_s"),
 )
 class LatencyAspect(plugins.Aspect):
     """Compares step latency percentiles, throughput and CUDA runtime time.
@@ -46,10 +47,13 @@ class LatencyAspect(plugins.Aspect):
                 level.
 
         Returns:
-            Summary metrics only; trials without steps are skipped.
+            Summary metrics, and per group as scalars what they were measured
+            on: ``runs``, ``total_steps`` and ``warmup_steps_skipped``.
+            Trials without steps are skipped.
         """
         labels = [group.label for group in groups]
         trials: list[dict[str, list[float]]] = []
+        scalars: dict[str, dict[str, float]] = {}
 
         for group in groups:
             metric_values: dict[str, list[float]] = {
@@ -62,6 +66,7 @@ class LatencyAspect(plugins.Aspect):
                 "total_steps": [],
                 "cuda_runtime_ms": [],
             }
+            skipped_steps: list[int] = []
             for table_paths in tables[group.group_id]:
                 steps_raw, kernels_raw, runtime_calls = (
                     step_slicing.pick_timeline_tables(table_paths)
@@ -111,7 +116,16 @@ class LatencyAspect(plugins.Aspect):
                     else 0.0
                 )
                 metric_values["cuda_runtime_ms"].append(runtime_ms)
+                skipped_steps.append(
+                    step_slicing.skipped_warmup_steps(steps_raw, config)
+                )
             trials.append(metric_values)
+            if skipped_steps:
+                scalars[group.label] = {
+                    "runs": float(len(skipped_steps)),
+                    "total_steps": float(np.mean(metric_values["total_steps"])),
+                    "warmup_steps_skipped": float(np.mean(skipped_steps)),
+                }
 
         summary = stats.compare_scalar_metrics(
             [
@@ -129,5 +143,5 @@ class LatencyAspect(plugins.Aspect):
             alpha=config.alpha,
         )
         return models.AspectResult(
-            name=self.name, title=self.title, summary=summary
+            name=self.name, title=self.title, summary=summary, scalars=scalars
         )

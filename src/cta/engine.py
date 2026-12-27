@@ -13,6 +13,7 @@ import os
 import pathlib
 from typing import Literal
 
+from cta import cost
 from cta import diagnosis
 from cta import gating
 from cta import models
@@ -310,7 +311,7 @@ def run_comparison(
                 "to ignore."
             )
         violations = gating.evaluate_gates(results, config.gates, labels)
-    return models.Report(
+    report = models.Report(
         mode=mode,
         groups=group_tuple,
         aspects=results,
@@ -319,3 +320,5 @@ def run_comparison(
         sources=tables,
         config=config,
     )
+    report.violations = cost.with_costs(report)
+    return report

@@ -37,3 +37,23 @@ def test_metric_names_and_headings_stay_in_one_cell(
         r"| conv\|\|relu end | - |",
         r"| path\\\|name next | 0 |",
     ]
+
+
+def test_cost_message_is_a_nested_bullet_without_formulas() -> None:
+    report = models.Report(
+        mode="pair",
+        groups=(),
+        aspects={},
+        violations=[
+            models.GateViolation(
+                "a", "latency", 8.0, 5.0, "Gate a", cost_message="+$9 (× $2.50)"
+            ),
+            models.GateViolation("b", "latency", 8.0, 5.0, "Gate b"),
+        ],
+    )
+    assert report.to_markdown().splitlines()[2:6] == [
+        "## Regression Gate Violations",
+        "- **a** (latency): Gate a",
+        r"  - +\$9 (× \$2.50)",
+        "- **b** (latency): Gate b",
+    ]

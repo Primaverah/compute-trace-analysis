@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import gc
 import pathlib
 import weakref
@@ -303,6 +304,27 @@ def test_rows_of_one_number_that_overlap_are_one_step(
     )
     assert steps["start_ns"].to_list() == kept_steps
     assert kernels["start_ns"].to_list() == kept_kernels
+
+
+@pytest.mark.parametrize(
+    ("warmup_steps", "ranks", "skipped"),
+    [(0, None, 0), (2, None, 2), (3, None, 0), (1, (1,), 1), (2, (1,), 0)],
+)
+@pytest.mark.filterwarnings("ignore:--warmup-steps:RuntimeWarning")
+def test_warmup_is_skipped_only_if_a_rank_has_more_steps(
+    warmup_steps: int, ranks: tuple[int, ...] | None, skipped: int
+) -> None:
+    spans = _steps((0, 0, 9), (1, 10, 19), (2, 20, 29), (0, 0, 9), (1, 10, 19))
+    steps = spans.with_columns(
+        pl.Series("rank", [0, 0, 0, 1, 1], dtype=pl.Int32)
+    )
+    config = models.AnalysisConfig(warmup_steps=warmup_steps, ranks=ranks)
+    assert step_slicing.skipped_warmup_steps(steps, config) == skipped
+
+    kept, _ = step_slicing.slice_steps_and_kernels(
+        steps, pl.DataFrame(), dataclasses.replace(config, max_steps=1)
+    )
+    assert kept["step"].unique().to_list() == [skipped]
 
 
 @pytest.mark.skipif(

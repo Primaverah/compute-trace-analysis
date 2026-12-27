@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Times and sizes too large for 64 bits wrapped around. A Chakra `duration_micros` that does not fit in 64 bits of nanoseconds became a short duration, and an XPlane event near the end of the range could end before it started. A `.pftrace` file with such a time crashed with an `OverflowError`, and a JAX trace longer than 2^63 ns with a Polars error. All of these are now an error that says which node, event or trace it was. Page and sector counts of Chakra storage nodes are read as 32-bit numbers, as Chakra defines them. The chakra adapter's version 1.5 covers this too (#30).
+
 - A Chakra attribute that should be a number but was not, such as the text `abc`, a NaN or a list, was read as 0. A send with such a `comm_dst` went to rank 0, and such a `comm_size` hid a good `tensor_size`. These attributes now count as missing. Text after a NUL byte was ignored, so `42\0junk` was read as 42, and text or a float above the signed 64-bit range became 2^63 - 1 or 0. Numbers up to 2^64 - 1 are now exact. A larger `comm_size`, `tensor_size` or `num_ops` is an error that names the node, and a larger rank or tag is capped like other large integers. A `pg_name` stored as bytes is now read as text instead of `0`. The chakra adapter's version is now 1.5, so its traces are ingested again once (#30).
 
 - A field number of 2^32 or more in a Chakra `.et`, `.xplane.pb` or `.pftrace` file was cut to its low 32 bits, so field 2^32 + 1 of a damaged file was read as field 1 and could set a node id or a timestamp. Numbers from 2^29, the first that protobuf does not allow, to 2^32 - 1 were skipped. Such a file is now an error (#30).

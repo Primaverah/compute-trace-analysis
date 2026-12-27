@@ -954,6 +954,7 @@ def decode_perfetto_packet(const unsigned char[::1] payload) -> dict[str, object
 # Fast two-pass nogil XPlane -> flat columnar NumPy decoder.
 
 cdef int64_t _XP_I64_MAX = 9223372036854775807
+cdef int64_t _XP_I64_MIN = -_XP_I64_MAX - 1
 cdef uint64_t _XP_U64_I64_MAX = 9223372036854775807
 cdef uint64_t _XP_U64_I64_MIN_ABS = <uint64_t>9223372036854775808
 
@@ -1052,6 +1053,31 @@ cdef inline int _xi64_push(_XpI64Vec* v, int64_t val) noexcept nogil:
         v.cap = ncap
     v.data[v.length] = val
     v.length += 1
+    return 0
+
+
+cdef inline int _push_span(
+    _XpI64Vec* starts,
+    _XpI64Vec* ends,
+    int64_t line_ns,
+    int64_t offset_ns,
+    int64_t dur_ns,
+) noexcept nogil:
+    """Adds an event's times; returns 2 if out of memory, 3 on overflow.
+
+    ``dur_ns`` must be positive.
+    """
+    cdef int64_t start_ns
+    if offset_ns < 0:
+        if line_ns < _XP_I64_MIN - offset_ns:
+            return 3
+    elif line_ns > _XP_I64_MAX - offset_ns:
+        return 3
+    start_ns = line_ns + offset_ns
+    if start_ns > _XP_I64_MAX - dur_ns:
+        return 3
+    if _xi64_push(starts, start_ns) or _xi64_push(ends, start_ns + dur_ns):
+        return 2
     return 0
 
 
@@ -1653,7 +1679,7 @@ def parse_xplane(const unsigned char[::1] payload):
     cdef const unsigned char* plane_ptr = NULL
     cdef size_t plane_len = 0
     cdef int64_t map_key, dev_ord = 0, line_id, ts_ns, meta_id, offset_ps, dur_ps
-    cdef int64_t start_ns, dur_ns, end_ns, stream_val
+    cdef int64_t offset_ns, dur_ns, stream_val
     cdef bint is_device = False, has_stream_prefix = False, has_xla_ops = False
     cdef bint is_occ
     cdef int line_mode = 0  # 0=all, 1="Stream #", 2="XLA Ops"
@@ -1941,8 +1967,7 @@ def parse_xplane(const unsigned char[::1] payload):
                             dur_ns = _ps_to_ns(dur_ps)
                             if is_occ or dur_ns <= 0:
                                 continue
-                            start_ns = ls.ts_ns + _ps_to_ns(offset_ps)
-                            end_ns = start_ns + dur_ns
+                            offset_ns = _ps_to_ns(offset_ps)
 
                             em_hit = _em_get(&em, meta_id)
                             if em_hit != NULL and em_hit.has_stats:
@@ -1985,15 +2010,6 @@ def parse_xplane(const unsigned char[::1] payload):
                             if err != 0:
                                 break
 
-                            if acc.has_step_num and not is_device:
-                                if (
-                                    _xi64_push(&s_id, acc.step_num) != 0
-                                    or _xi64_push(&s_start, start_ns) != 0
-                                    or _xi64_push(&s_end, end_ns) != 0
-                                ):
-                                    err = 2; break
-                                continue
-
                             if em_hit != NULL:
                                 if em_hit.disp_len > 0:
                                     ename_ptr = data + em_hit.disp_off
@@ -2004,33 +2020,44 @@ def parse_xplane(const unsigned char[::1] payload):
                             else:
                                 ename_ptr = NULL; ename_len = 0
 
+                            if acc.has_step_num and not is_device:
+                                err = _push_span(&s_start, &s_end, ls.ts_ns, offset_ns, dur_ns)
+                                if err != 0:
+                                    break
+                                if _xi64_push(&s_id, acc.step_num) != 0:
+                                    err = 2; break
+                                continue
+
                             if (
                                 not is_device
                                 and acc.arg_name != empty_code
                                 and ename_len >= 37
                                 and memcmp(ename_ptr, b"CommonPjRtLoadedExecutable::Execute (", 37) == 0
                             ):
-                                if (
-                                    _xi32_push(&ex_mod, acc.arg_name) != 0
-                                    or _xi64_push(&ex_start, start_ns) != 0
-                                    or _xi64_push(&ex_end, end_ns) != 0
-                                ):
+                                err = _push_span(&ex_start, &ex_end, ls.ts_ns, offset_ns, dur_ns)
+                                if err != 0:
+                                    break
+                                if _xi32_push(&ex_mod, acc.arg_name) != 0:
                                     err = 2; break
 
                             if not is_device and not acc.has_hlo_op:
                                 if acc.corr_id >= 0:
+                                    err = _push_span(&rc_start, &rc_end, ls.ts_ns, offset_ns, dur_ns)
+                                    if err != 0:
+                                        break
                                     ename_code = _xsp_intern(&sp, ename_ptr, ename_len) if ename_len > 0 else empty_code
                                     if (
                                         ename_code < 0
                                         or _xi32_push(&rc_name, ename_code) != 0
-                                        or _xi64_push(&rc_start, start_ns) != 0
-                                        or _xi64_push(&rc_end, end_ns) != 0
                                         or _xi64_push(&rc_thread, ls.line_id) != 0
                                         or _xi64_push(&rc_corr, acc.corr_id) != 0
                                     ):
                                         err = 2; break
                                 continue
 
+                            err = _push_span(&op_start, &op_end, ls.ts_ns, offset_ns, dur_ns)
+                            if err != 0:
+                                break
                             ename_code = _xsp_intern(&sp, ename_ptr, ename_len) if ename_len > 0 else empty_code
                             mod_code = acc.hlo_module if acc.hlo_module != empty_code else acc.module
                             det_code = acc.memcpy_det if acc.memcpy_det != empty_code else acc.memset_det
@@ -2042,8 +2069,6 @@ def parse_xplane(const unsigned char[::1] payload):
                                 or _xi32_push(&op_hlo_op, acc.hlo_op) != 0
                                 or _xi32_push(&op_mod, mod_code) != 0
                                 or _xi32_push(&op_det, det_code) != 0
-                                or _xi64_push(&op_start, start_ns) != 0
-                                or _xi64_push(&op_end, end_ns) != 0
                                 or _xi64_push(&op_stream, stream_val) != 0
                                 or _xi64_push(&op_dev, dev_ord if is_device else acc.dev_ord) != 0
                                 or _xi64_push(&op_corr, acc.corr_id) != 0
@@ -2057,6 +2082,11 @@ def parse_xplane(const unsigned char[::1] payload):
             raise MemoryError()
         if err == 1:
             raise ValueError("invalid XPlane protobuf")
+        if err == 3:
+            raise ValueError(
+                f"time of XPlane event {_decode_utf8(ename_ptr, ename_len)!r} "
+                f"on line {ls.line_id} does not fit in 64 bits"
+            )
 
         str_list = []
         for si in range(sp.count):

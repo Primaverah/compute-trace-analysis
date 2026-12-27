@@ -676,14 +676,14 @@ cdef bint _parse_storage(
                 return False
             if not _parse_single_u64_field(data, pos, pos + <size_t>v, 4, &sub_val):
                 return False
-            bytes_out[0] = sub_val * 4096ULL
+            bytes_out[0] = (sub_val & _U32_MAX) * 4096ULL  # uint32 field
             pos += <size_t>v
         elif field_num == 12 and wire == 2:  # BlockOp: nr_sectors = field 5
             if not _read_varint(data, end, &pos, &v) or v > <uint64_t>(end - pos):
                 return False
             if not _parse_single_u64_field(data, pos, pos + <size_t>v, 5, &sub_val):
                 return False
-            bytes_out[0] = sub_val * 512ULL
+            bytes_out[0] = (sub_val & _U32_MAX) * 512ULL  # uint32 field
             pos += <size_t>v
         else:
             if not _skip_field(data, end, &pos, wire):
@@ -1054,6 +1054,10 @@ def parse_file(
                     break
                 if attrs.num_ops.too_big:
                     range_name = b"num_ops"
+                    err = _CERR_RANGE
+                    break
+                if dur_us > _U64_MAX // 1000:
+                    range_name = b"duration in nanoseconds"
                     err = _CERR_RANGE
                     break
                 size_b = _clamp_u64(chosen_size)

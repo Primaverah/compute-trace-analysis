@@ -400,9 +400,13 @@ def _read_node(
     tmp_path: pathlib.Path, node_type: int, *attrs: synth_chakra.AttrSpec
 ) -> dict[str, Any]:
     """Reads one node from the file of rank 3."""
-    path = write_et(
-        tmp_path / "t.rank3.et", [_node(7, "n", node_type, attrs=attrs)]
-    )
+    return _read_spec(tmp_path, _node(7, "n", node_type, attrs=attrs))
+
+
+def _read_spec(
+    tmp_path: pathlib.Path, spec: synth_chakra.NodeSpec
+) -> dict[str, Any]:
+    path = write_et(tmp_path / "t.rank3.et", [spec])
     columns = _parser.read_chakra([str(path)], [3], 1)
     row = {
         name: values[0].item()
@@ -563,6 +567,40 @@ def test_a_group_name_is_text_or_a_number(
         tmp_path, synth_chakra.COMM_COLL_NODE, _attr("pg_name", **value)
     )
     assert node["pg_name"] == name
+
+
+def test_the_longest_duration_that_fits_is_read(tmp_path: pathlib.Path) -> None:
+    longest = (2**64 - 1) // 1000
+    spec = _node(7, "n", synth_chakra.COMP_NODE, duration_micros=longest)
+    assert _read_spec(tmp_path, spec)["duration_ns"] == longest * 1000
+
+
+@pytest.mark.parametrize("micros", [(2**64 - 1) // 1000 + 1, 2**64 - 1])
+def test_a_duration_that_does_not_fit_in_nanoseconds_is_refused(
+    tmp_path: pathlib.Path, micros: int
+) -> None:
+    spec = _node(7, "n", synth_chakra.COMP_NODE, duration_micros=micros)
+    with pytest.raises(ValueError, match="nanoseconds of node 7 "):
+        _read_spec(tmp_path, spec)
+
+
+@pytest.mark.parametrize(
+    ("count", "read"),
+    [(2**32 - 1, 2**32 - 1), (2**32 + 1, 1), (2**52 + 1, 1), (2**55 + 3, 3)],
+)
+def test_page_and_sector_counts_are_32_bit(
+    tmp_path: pathlib.Path, count: int, read: int
+) -> None:
+    pages = synth_chakra.StorageSpec(page_nr_pages=count)
+    sectors = synth_chakra.StorageSpec(block_nr_sectors=count)
+    sizes = [
+        _read_spec(
+            tmp_path,
+            _node(7, "n", synth_chakra.STORAGE_NODE, storage=storage),
+        )["size_bytes"]
+        for storage in (pages, sectors)
+    ]
+    assert sizes == [read * 4096, read * 512]
 
 
 def test_data_dependencies_come_before_control_dependencies(

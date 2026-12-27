@@ -544,6 +544,9 @@ def _ingest_shard(
 
     Returns:
         The kernels, steps, network_ops, and runtime_calls frames.
+
+    Raises:
+        ValueError: If the trace is longer than an int64 of nanoseconds.
     """
     runtime_by_name = {} if runtime_by_name is None else runtime_by_name
     names: list[str] = columns["names"]
@@ -598,6 +601,8 @@ def _ingest_shard(
     else:
         step_of_op = np.zeros(row_count, dtype=np.int32)
         first_start_ns, last_end_ns = int(starts_ns.min()), int(ends_ns.max())
+        if last_end_ns - first_start_ns > np.iinfo(np.int64).max:
+            raise ValueError(f"{source}: trace length does not fit in 64 bits")
         step_columns = {
             "step": [0],
             "start_ns": [first_start_ns],

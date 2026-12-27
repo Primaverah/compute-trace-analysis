@@ -180,8 +180,8 @@ def compare(
         labels: Labels for the inputs, in order; inputs past the end of
             the list keep their default label.
         cost: Price and run size to estimate the monthly cost of failed gates
-            from. ``GateViolation.cost`` holds the estimate; it is None for a
-            metric that does not measure the run time.
+            from. ``GateViolation.cost`` holds the estimate and
+            ``cost_message`` explains it, or says why there is none.
 
     Returns:
         The report, in ``"pair"`` or ``"multi"`` mode.

@@ -381,7 +381,9 @@ def register_aspect(
             estimated from: the run's time per unit of work, such as a step,
             or its rate, such as steps per second. Leave out the time of a
             part of the run, percentiles, and totals that grow with the
-            length of the capture.
+            length of the capture. The estimate also says what was measured
+            if the aspect's scalars have ``runs``, ``total_steps`` and
+            ``warmup_steps_skipped`` for each group.
 
     Returns:
         The decorator; it returns the class unchanged.

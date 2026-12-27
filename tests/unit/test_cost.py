@@ -99,15 +99,17 @@ def _costed_gates(
     trials: list[dict[str, list[float]]],
     *,
     aspect: str = "latency",
-    warmup_steps: int = 0,
+    scalars: dict[str, dict[str, float]] | None = None,
+    alpha: float = 0.05,
     inputs: models.CostInputs | None = _INPUTS,
 ) -> list[models.GateViolation]:
-    """Gates every metric but total_steps at 5% and adds the costs.
+    """Gates every metric at 5% and adds the costs.
 
     Args:
         trials: Per group, metric name -> one value per run.
         aspect: Aspect that reports the metrics.
-        warmup_steps: The warm-up setting of the comparison.
+        scalars: The scalars of the aspect.
+        alpha: Significance level of the comparison.
         inputs: The price and run size.
 
     Returns:
@@ -119,67 +121,86 @@ def _costed_gates(
         labels,
         trials,
     )
-    aspects = {aspect: models.AspectResult(aspect, aspect, summary)}
-    gates = {name: 5.0 for name in trials[0] if name != "total_steps"}
-    groups = []
-    for label, metrics in zip(labels, trials, strict=True):
-        run_count = len(next(iter(metrics.values())))
-        runs = (models.RunBundle(label, label, {}),) * run_count
-        groups.append(models.TrialGroup(label, label, runs))
+    result = models.AspectResult(aspect, aspect, summary, scalars=scalars or {})
+    aspects = {aspect: result}
     report = models.Report(
         mode="pair" if len(trials) == 2 else "multi",
-        groups=tuple(groups),
+        groups=tuple(models.TrialGroup(label, label, ()) for label in labels),
         aspects=aspects,
-        violations=gating.evaluate_gates(aspects, gates, labels),
-        config=models.AnalysisConfig(cost=inputs, warmup_steps=warmup_steps),
+        violations=gating.evaluate_gates(
+            aspects, dict.fromkeys(trials[0], 5.0), labels
+        ),
+        config=models.AnalysisConfig(cost=inputs, alpha=alpha),
     )
     return cost.with_costs(report)
 
 
-def test_message_shows_the_amount_and_what_it_is_based_on() -> None:
+def _measured(runs: float, steps: float, skipped: float) -> dict[str, float]:
+    """Returns the scalars that ``latency`` reports for a group."""
+    return {
+        "runs": runs,
+        "total_steps": steps,
+        "warmup_steps_skipped": skipped,
+    }
+
+
+@pytest.mark.parametrize(
+    ("baseline", "candidate", "basis"),
+    [
+        (
+            _measured(1, 10, 0),
+            _measured(1, 10, 0),
+            "; 10 steps, no warm-up skipped, 1 run each",
+        ),
+        (
+            _measured(3, 4_887, 1),
+            _measured(3, 1_563, 1),
+            "; 4,887 vs 1,563 steps, 1 warm-up step skipped, 3 runs each",
+        ),
+        (
+            _measured(3, 4, 5),
+            _measured(1, 4, 0),
+            "; 4 steps, 5 vs 0 warm-up steps skipped, 3 vs 1 runs",
+        ),
+        (
+            _measured(2, 6.5, 2.5),
+            _measured(2, 1, 2.5),
+            "; 6.5 vs 1 steps, 2.5 warm-up steps skipped, 2 runs each",
+        ),
+        (_measured(1, 10, 0), {"other": 1.0}, ""),
+    ],
+)
+def test_message_shows_the_amount_and_what_was_measured(
+    baseline: dict[str, float], candidate: dict[str, float], basis: str
+) -> None:
     (violation,) = _costed_gates(
-        [
-            {"mean_step_ms": [100.0], "total_steps": [10.0]},
-            {"mean_step_ms": [108.0], "total_steps": [10.0]},
-        ]
+        [{"mean_step_ms": [100.0]}, {"mean_step_ms": [108.0]}],
+        scalars={"g0": baseline, "g1": candidate},
     )
     assert violation.cost_message == (
         "Estimated cost: +$9,216/month if the same work is still done "
-        "(+8.00% run time × 64 GPUs × 720 h × $2.50; 10 steps, no warm-up "
-        "skipped, 1 run each)"
+        f"(+8.00% run time × 64 GPUs × 720 h × $2.50{basis})"
     )
 
 
-def test_message_names_both_sides_when_they_differ() -> None:
-    slow, slower = _costed_gates(
-        [
-            {"mean_step_ms": [1.0] * 3, "total_steps": [4_887.0] * 3},
-            {"mean_step_ms": [2.0] * 3, "total_steps": [4_887.0] * 3},
-            {"mean_step_ms": [3.0], "total_steps": [1.0]},
-        ],
-        warmup_steps=2,
+def test_a_violation_without_a_candidate_gets_an_estimate() -> None:
+    violations = _failed_gates("latency", "mean_step_ms", [100.0, 108.0])
+    report = models.Report(
+        mode="multi",
+        groups=tuple(models.TrialGroup(name, name, ()) for name in "abc"),
+        aspects={"latency": models.AspectResult("", "", pl.DataFrame())},
+        violations=[dataclasses.replace(violations[0], candidate=None)],
+        config=models.AnalysisConfig(cost=_INPUTS),
     )
-    assert slow.cost_message is not None
-    assert "; 4,887 steps, --warmup-steps 2, 3 runs each)" in slow.cost_message
-    assert slower.cost_message is not None
-    assert "; 4,887 vs 1 steps, --warmup-steps 2, 3 vs 1 runs)" in (
-        slower.cost_message
-    )
-
-
-def test_message_without_a_step_count() -> None:
-    (violation,) = _costed_gates(
-        [{"mean_step_ms": [100.0]}, {"mean_step_ms": [108.0]}]
-    )
-    assert violation.cost_message is not None
-    assert "× $2.50; no warm-up skipped, 1 run each)" in violation.cost_message
+    (violation,) = cost.with_costs(report)
+    assert violation.cost is not None
 
 
 @pytest.mark.parametrize(
     ("changes", "expected"),
     [
         ({"currency": "EUR"}, "+EUR 9,216/month if"),
-        ({"currency": "EUR"}, "× 720 h × EUR 2.50;"),
+        ({"currency": "EUR"}, "× 720 h × EUR 2.50)"),
         ({"currency": "US$"}, "+US$9,216/month if"),
         ({"currency": ""}, "+9,216/month if"),
         ({"gpus": 1}, "+$144/month if"),
@@ -187,8 +208,9 @@ def test_message_without_a_step_count() -> None:
         ({"gpus": 1, "hours_per_month": 100.5}, "+$20.10/month if"),
         ({"gpus": 1, "hours_per_month": 100.5}, "× 100.5 h ×"),
         ({"gpus": 16_384}, "+$2,359,296/month if"),
-        ({"cost_per_gpu_hour": 1.006}, "× $1.006;"),
-        ({"cost_per_gpu_hour": 0.004}, "× $0.004;"),
+        ({"cost_per_gpu_hour": 1.006}, "× $1.006)"),
+        ({"cost_per_gpu_hour": 0.004}, "× $0.004)"),
+        ({"cost_per_gpu_hour": 0.1 + 0.2}, "× $0.30)"),
     ],
 )
 def test_amounts_are_formatted_for_reading(
@@ -223,25 +245,26 @@ def test_only_a_second_estimate_of_a_candidate_warns_about_adding() -> None:
     assert "to the mean_step_ms estimate" in violations[1].cost_message
 
 
-def test_an_insignificant_change_has_no_estimate() -> None:
-    noisy = [{"mean_step_ms": [90.0, 110.0]}, {"mean_step_ms": [95.0, 125.0]}]
-    (violation,) = _costed_gates(noisy)
-    assert violation.p_value is not None
-    assert violation.p_value > 0.05
-    assert violation.cost is None
-    assert violation.cost_message is not None
-    assert violation.cost_message.startswith(
-        "No cost estimate: the change is not significant (p = 0."
+@pytest.mark.parametrize(
+    ("alpha", "message"),
+    [
+        (0.05, "Estimated cost: +$6,912/month"),
+        (0.01, "the change is not significant (p = 0.0196, alpha = 0.01)"),
+    ],
+)
+def test_an_insignificant_change_has_no_amount(
+    alpha: float, message: str
+) -> None:
+    (violation,) = _costed_gates(
+        [
+            {"mean_step_ms": [99.0, 100.0, 101.0]},
+            {"mean_step_ms": [104.0, 106.0, 108.0]},
+        ],
+        alpha=alpha,
     )
-
-    steady = [
-        {"mean_step_ms": [100.0, 101.0]},
-        {"mean_step_ms": [150.0, 151.0]},
-    ]
-    (violation,) = _costed_gates(steady)
-    assert violation.p_value is not None
-    assert violation.p_value < 0.05
-    assert violation.cost is not None
+    assert violation.cost_message is not None
+    assert message in violation.cost_message
+    assert (violation.cost is None) == (alpha == 0.01)
 
 
 @pytest.mark.parametrize(

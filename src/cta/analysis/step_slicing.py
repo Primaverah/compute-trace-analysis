@@ -117,6 +117,44 @@ def _kernels_in_steps(
     )
 
 
+def _number_steps(steps: pl.DataFrame) -> pl.DataFrame:
+    """Sorts steps by start and adds their position in the rank, from 1."""
+    return (
+        steps.sort("rank", "start_ns")
+        .with_columns(_starts_a_step().alias("_is_new"))
+        .with_columns(
+            pl.when("_is_new")
+            .then(pl.col("_is_new").cum_sum().over("rank"))
+            .alias("_i")
+        )
+        .with_columns(pl.col("_i").forward_fill().over("rank", "step"))
+        .drop("_is_new")
+    )
+
+
+def skipped_warmup_steps(
+    steps: pl.DataFrame, config: models.AnalysisConfig
+) -> int:
+    """Returns how many leading steps of each rank slicing leaves out.
+
+    Args:
+        steps: The whole step table.
+        config: Rank and step options.
+
+    Returns:
+        ``config.warmup_steps``; 0 when no rank has more steps than that,
+        because then nothing is skipped.
+    """
+    if config.ranks is not None:
+        steps = steps.filter(pl.col("rank").is_in(list(config.ranks)))
+    if config.warmup_steps <= 0 or steps.is_empty():
+        return 0
+    steps_on_longest_rank = int(_number_steps(steps)["_i"].to_numpy().max())
+    if steps_on_longest_rank <= config.warmup_steps:
+        return 0
+    return config.warmup_steps
+
+
 def _slice_steps_and_kernels_impl(
     steps: pl.DataFrame,
     kernels: pl.DataFrame,
@@ -134,16 +172,7 @@ def _slice_steps_and_kernels_impl(
         kernels = kernels.filter(pl.col("device").is_in(list(config.devices)))
     if steps.is_empty():
         return steps, kernels
-    steps = (
-        steps.sort("rank", "start_ns")
-        .with_columns(_starts_a_step().alias("_is_new"))
-        .with_columns(
-            pl.when("_is_new")
-            .then(pl.col("_is_new").cum_sum().over("rank"))
-            .alias("_i")
-        )
-        .with_columns(pl.col("_i").forward_fill().over("rank", "step"))
-    )
+    steps = _number_steps(steps)
     steps_on_longest_rank = int(steps["_i"].to_numpy().max())
     warmup_steps = max(config.warmup_steps, 0)
     if steps_on_longest_rank <= warmup_steps:
@@ -158,7 +187,7 @@ def _slice_steps_and_kernels_impl(
     is_kept = pl.col("_i") > warmup_steps
     if config.max_steps is not None:
         is_kept &= pl.col("_i") <= warmup_steps + config.max_steps
-    steps = steps.with_columns(is_kept.alias("_kept")).drop("_i", "_is_new")
+    steps = steps.with_columns(is_kept.alias("_kept")).drop("_i")
     kept_steps = steps.filter("_kept").drop("_kept")
 
     if kernels.is_empty() or kept_steps.height == steps.height:

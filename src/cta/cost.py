@@ -121,49 +121,40 @@ def _why_no_estimate(
             f"it needs a metric of the whole run's time ({', '.join(usable)})"
         )
     if violation.p_value is not None and violation.p_value >= alpha:
-        return f"the change is not significant (p = {violation.p_value:.2g})"
+        return (
+            f"the change is not significant (p = {violation.p_value:.3g}, "
+            f"alpha = {alpha:g})"
+        )
     if _extra_time_pct(violation) is None:
         return f"{violation.metric} dropped to 0"
     return None
 
 
-def _count(baseline: float, candidate: float, noun: str) -> str:
-    """Formats a count of both groups: ``10 steps`` or ``20 vs 12 steps``."""
-    counts = list(
-        dict.fromkeys(f"{count:,.0f}" for count in (baseline, candidate))
+def _count(counts: list[float], noun: str) -> str:
+    """Formats a count per group: ``10 steps`` or ``20 vs 12.5 steps``."""
+    texts = list(
+        dict.fromkeys(f"{count:,.1f}".removesuffix(".0") for count in counts)
     )
-    return f"{' vs '.join(counts)} {noun}{'' if counts == ['1'] else 's'}"
+    return f"{' vs '.join(texts)} {noun}{'' if texts == ['1'] else 's'}"
 
 
-def _basis(
-    violation: models.GateViolation, report: models.Report, warmup_steps: int
-) -> str:
-    """Says how much was measured: steps, warm-up setting and runs."""
-    baseline = report.groups[0]
-    candidate = next(
-        group
-        for group in report.groups[1:]
-        if group.label == violation.candidate
-    )
-    columns = (baseline.label, candidate.label)
-    if report.mode == "pair":
-        columns = ("baseline", "candidate")
-    parts = []
-    summary = report.aspects[violation.aspect].summary
-    for row in summary.iter_rows(named=True):
-        steps = [row[c] for c in columns if row.get(c) is not None]
-        if row["metric"] == "total_steps" and len(steps) == 2:
-            parts.append(_count(steps[0], steps[1], "step"))
-    # The setting, because nothing is skipped when a run has too few steps.
-    parts.append(
-        f"--warmup-steps {warmup_steps}"
-        if warmup_steps
-        else "no warm-up skipped"
-    )
-    runs = (len(baseline.trials), len(candidate.trials))
+def _basis(violation: models.GateViolation, report: models.Report) -> str:
+    """Says what was measured; empty when the aspect does not report it."""
+    scalars = report.aspects[violation.aspect].scalars
+    labels = (report.groups[0].label, violation.candidate or "")
+    groups = [scalars.get(label, {}) for label in labels]
+    names = ("total_steps", "warmup_steps_skipped", "runs")
+    if not all(name in group for group in groups for name in names):
+        return ""
+    steps, skipped, runs = ([group[name] for group in groups] for name in names)
+    warmup = "no warm-up"
+    if any(skipped):
+        warmup = _count(skipped, "warm-up step")
     each = " each" if runs[0] == runs[1] else ""
-    parts.append(_count(*runs, "run") + each)
-    return ", ".join(parts)
+    return (
+        f"; {_count(steps, 'step')}, {warmup} skipped, "
+        f"{_count(runs, 'run')}{each}"
+    )
 
 
 def _describe(cost: models.CostEstimate, basis: str) -> str:
@@ -172,7 +163,7 @@ def _describe(cost: models.CostEstimate, basis: str) -> str:
     label = inputs.currency
     if label[-1:].isalpha():
         label += " "
-    price = inputs.cost_per_gpu_hour
+    price = round(inputs.cost_per_gpu_hour, 6)
     price_text = f"{price:,.2f}" if round(price, 2) == price else f"{price:,}"
     amount_text = (
         f"{cost.monthly_cost:,.{0 if cost.monthly_cost >= 100 else 2}f}"
@@ -181,7 +172,7 @@ def _describe(cost: models.CostEstimate, basis: str) -> str:
         f"Estimated cost: +{label}{amount_text}/month if the same work is "
         f"still done (+{cost.extra_time_pct:,.2f}% run time × "
         f"{inputs.gpus:,} GPU{'' if inputs.gpus == 1 else 's'} × "
-        f"{inputs.hours_per_month:g} h × {label}{price_text}; {basis})"
+        f"{inputs.hours_per_month:g} h × {label}{price_text}{basis})"
     )
 
 
@@ -206,13 +197,11 @@ def with_costs(report: models.Report) -> list[models.GateViolation]:
         if cost is None:
             message = f"No cost estimate: {reason}"
         else:
-            message = _describe(
-                cost, _basis(violation, report, config.warmup_steps)
-            )
-            first = first_metrics.setdefault(
-                violation.candidate, violation.metric
-            )
-            if first != violation.metric:
+            message = _describe(cost, _basis(violation, report))
+            first = first_metrics.get(violation.candidate)
+            if first is None:
+                first_metrics[violation.candidate] = violation.metric
+            else:
                 message += (
                     f". Don't add it to the {first} estimate: both are the "
                     "same slowdown"

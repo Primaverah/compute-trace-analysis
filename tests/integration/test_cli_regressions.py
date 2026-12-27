@@ -19,6 +19,7 @@ import cta
 from cta import gating
 from cta.cli import app as cli_app
 from tests._fixtures import chakra
+from tests._fixtures import kineto
 from tests._fixtures import trtexec
 
 cli_runner = testing.CliRunner()
@@ -571,6 +572,49 @@ config: {gates: {mean_step_ms: 5}}
     assert "Gate failed on 'mean_step_ms'" in printed
     assert "No cost estimate: the change is not significant (p = 0." in printed
     assert "/month" not in printed
+
+
+@pytest.mark.filterwarnings("ignore:--warmup-steps:RuntimeWarning")
+def test_cost_line_shows_a_warmup_that_was_not_skipped(
+    tmp_path: pathlib.Path,
+) -> None:
+    trtexec.write_timing(tmp_path / "base.json", queries=9)
+    trtexec.write_timing(tmp_path / "slow.json", queries=4, compute_ms=3.0)
+    exit_code, stdout, _ = _compare_slower(
+        tmp_path, *_COST_ARGS, "--gate=mean_step_ms:5%", "--warmup-steps=5"
+    )
+    assert exit_code == 2
+    printed = " ".join(stdout.split())
+    assert "; 4 steps, 5 vs 0 warm-up steps skipped, 1 run each)" in printed
+
+
+def test_cost_line_counts_only_runs_with_the_selected_ranks(
+    tmp_path: pathlib.Path,
+) -> None:
+    for group, scale in (("a", 1.0), ("b", 2.0)):
+        for rank in (0, 1):
+            path = kineto.write_trace(
+                tmp_path / f"{group}{rank}.json",
+                attn_us=400.0 * scale,
+                gemm_us=600.0 * scale,
+            )
+            trace = json.loads(path.read_text())
+            trace["distributedInfo"] = {"rank": rank, "world_size": 2}
+            path.write_text(json.dumps(trace))
+    manifest_path = tmp_path / "ranks.yaml"
+    manifest_path.write_text(
+        """
+groups:
+  - {id: a, trials: [a0.json, a1.json]}
+  - {id: b, trials: [b0.json, b1.json]}
+config: {gates: {mean_step_ms: 5}, ranks: [1]}
+"""
+    )
+    result = cli_runner.invoke(
+        cli_app.app, ["compare", f"--manifest={manifest_path}", *_COST_ARGS]
+    )
+    assert result.exit_code == 2, result.output
+    assert "skipped, 1 run each)" in " ".join(result.stdout.split())
 
 
 def test_cost_options_without_a_gate_warn(slower_runs: pathlib.Path) -> None:

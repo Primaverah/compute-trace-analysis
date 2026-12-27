@@ -10,11 +10,13 @@ by hand. Built-in and third-party plugins register the same way, with the
 
 from __future__ import annotations
 
+import collections
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 import difflib
 import importlib
 from importlib import metadata
 import pathlib
+import threading
 from typing import Protocol, TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
@@ -27,17 +29,25 @@ TAdapter = TypeVar("TAdapter", bound=type)
 TAspect = TypeVar("TAspect", bound=type)
 TProfiler = TypeVar("TProfiler", bound=type)
 
+# An entry point can register plugins in several registries as it imports.
+_load_lock = threading.RLock()
+_entry_points_loading = False
 _entry_points_loaded = False
 
 
 def load_entry_points() -> None:
     """Imports every ``cta.plugins`` entry point, once per process."""
-    global _entry_points_loaded
-    if _entry_points_loaded:
-        return
-    _entry_points_loaded = True
-    for entry_point in metadata.entry_points(group=ENTRY_POINT_GROUP):
-        entry_point.load()
+    global _entry_points_loaded, _entry_points_loading
+    with _load_lock:
+        if _entry_points_loaded or _entry_points_loading:
+            return
+        _entry_points_loading = True
+        try:
+            for entry_point in metadata.entry_points(group=ENTRY_POINT_GROUP):
+                entry_point.load()
+            _entry_points_loaded = True
+        finally:
+            _entry_points_loading = False
 
 
 class Registry(Mapping[str, T]):
@@ -60,31 +70,47 @@ class Registry(Mapping[str, T]):
                 imported, in the order their plugins should be listed.
         """
         self.kind = kind
-        self._builtins = tuple(builtins)
+        self._builtins = collections.deque(builtins)
+        self._pending: list[tuple[str, T, tuple[str, ...]]] = []
         self._items: dict[str, T] = {}
         self._aliases: dict[str, str] = {}
-        self._loaded = False
+        self._loading = False
 
     def load(self) -> None:
         """Imports the built-in modules, then the entry points, once."""
-        if self._loaded:
-            return
-        # Set first: the imported modules register into this registry.
-        self._loaded = True
-        pre_existing = list(self._items.items())
-        self._items.clear()
-        for module_name in self._builtins:
-            before = len(self._items)
-            mod = importlib.import_module(module_name)
-            if len(self._items) == before:
+        with _load_lock:
+            if self._loading:
+                return
+            if self._builtins:
+                self._loading = True
+                try:
+                    self._load_builtins()
+                finally:
+                    self._loading = False
+            load_entry_points()
+
+    def _load_builtins(self) -> None:
+        """Loads built-ins in order, preserving earlier overrides."""
+        while self._builtins:
+            before = self._items.copy()
+            before_aliases = self._aliases.copy()
+            try:
+                mod = importlib.import_module(self._builtins[0])
+            except BaseException:
+                # Earlier imports stay cached and won't register again.
+                self._items = before
+                self._aliases = before_aliases
+                raise
+            self._builtins.popleft()
+            if len(self._items) == len(before):
                 # Module was already imported (or mid-import); place its
                 # plugins in their canonical built-in position.
-                for name, item in pre_existing:
+                for name, item, _ in self._pending:
                     if getattr(item, "__module__", None) == mod.__name__:
                         self._items[name] = item
-        for name, item in pre_existing:
-            self._items.setdefault(name, item)
-        load_entry_points()
+        for name, item, aliases in self._pending:
+            self.register(name, item, aliases=aliases)
+        self._pending.clear()
 
     def register(
         self, name: str, item: T, *, aliases: Iterable[str] = ()
@@ -96,15 +122,14 @@ class Registry(Mapping[str, T]):
             item: The plugin.
             aliases: Other names that resolve to ``name``.
         """
-        if not self._loaded:
-            self._items[name] = item
-            for alias in aliases:
-                self._aliases[alias] = name
+        with _load_lock:
+            if self._builtins and not self._loading:
+                self._pending.append((name, item, tuple(aliases)))
+            else:
+                self._items[name] = item
+                for alias in aliases:
+                    self._aliases[alias] = name
             self.load()
-            return
-        self._items[name] = item
-        for alias in aliases:
-            self._aliases[alias] = name
 
     def resolve(self, name: str) -> str:
         """Returns the plugin name an alias stands for (or ``name`` itself).

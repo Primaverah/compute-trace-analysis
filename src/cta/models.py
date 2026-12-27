@@ -85,7 +85,8 @@ class CostInputs:
         cost_per_gpu_hour: Price of one GPU for one hour.
         gpus: Number of GPUs the workload runs on. 64.0 is stored as 64.
         hours_per_month: Hours the workload runs per month, counted per GPU.
-        currency: Label put before amounts of money. Nothing is converted.
+        currency: Label put before amounts of money, such as ``$`` or ``EUR``.
+            Nothing is converted.
     """
 
     cost_per_gpu_hour: float
@@ -109,6 +110,7 @@ class CostInputs:
                 raise ValueError(
                     f"{name} must be a positive number, got {value}"
                 )
+            object.__setattr__(self, name, float(value))
         if self.gpus != int(self.gpus):
             raise ValueError(f"gpus must be a whole number, got {self.gpus}")
         object.__setattr__(self, "gpus", int(self.gpus))
@@ -200,8 +202,12 @@ class GateViolation:
         candidate: Label of the candidate group that regressed; None when
             the labels were not known.
         lower_is_better: Direction of the metric; None when not known.
+        p_value: Welch t-test p-value of the change; None unless two groups
+            with several trials each were compared.
         cost: Estimated cost of the regression; None without cost inputs or
-            when the metric does not measure the run time.
+            when there can be no estimate.
+        cost_message: The estimate and what it is based on, or why there is
+            none; None without cost inputs.
     """
 
     metric: str
@@ -211,7 +217,9 @@ class GateViolation:
     message: str
     candidate: str | None = None
     lower_is_better: bool | None = None
+    p_value: float | None = None
     cost: CostEstimate | None = None
+    cost_message: str | None = None
 
 
 @dataclasses.dataclass(slots=True, frozen=True)

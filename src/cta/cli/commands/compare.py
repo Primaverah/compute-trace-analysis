@@ -3,26 +3,11 @@
 from __future__ import annotations
 
 import pathlib
-from typing import Annotated, TYPE_CHECKING
+from typing import Annotated
 
 import typer
 
 from cta.cli import output
-
-if TYPE_CHECKING:
-    from cta import models
-
-
-def _warn_about_missing_costs(report: models.Report) -> None:
-    """Warns about cost options that gave no estimate."""
-    from cta import cost
-
-    if report.config is None or report.config.cost is None:
-        return
-    if not report.config.gates:
-        output.print_warning("The cost options have no effect without a gate.")
-    for message in cost.missing_estimates(report):
-        output.print_warning(message)
 
 
 def compare_command(
@@ -278,7 +263,9 @@ def compare_command(
         raise typer.Exit(code=2) from exc
 
     output.emit_report(report, output_format, out_dir, export)
-    _warn_about_missing_costs(report)
+    used = report.config
+    if used is not None and used.cost is not None and not used.gates:
+        output.print_warning("The cost options have no effect without a gate.")
     if report.violations:
         raise typer.Exit(code=2)
 

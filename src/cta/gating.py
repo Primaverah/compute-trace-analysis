@@ -256,6 +256,7 @@ class _GateCell(NamedTuple):
     aspect: str
     metric: str
     lower_is_better: bool
+    p_value: float | None
     candidate: str | None = None
     regression_pct: float | None = None
     reason: str | None = None
@@ -287,7 +288,12 @@ def _gate_cells(
             metric = str(row["metric"])
             if metric not in gates:
                 continue
-            cell = _GateCell(aspect_name, metric, _row_lower_is_better(row))
+            cell = _GateCell(
+                aspect_name,
+                metric,
+                _row_lower_is_better(row),
+                row.get("p_welch"),
+            )
             if not delta_columns:
                 yield cell._replace(reason=_NO_CHANGE_COLUMN)
                 continue
@@ -437,6 +443,7 @@ def evaluate_gates(
                 ),
                 candidate=cell.candidate,
                 lower_is_better=cell.lower_is_better,
+                p_value=cell.p_value,
             )
         )
     return violations

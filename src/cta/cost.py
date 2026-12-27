@@ -106,34 +106,118 @@ def estimate(
     )
 
 
-def missing_estimates(report: models.Report) -> list[str]:
-    """Says which failed gates of a report have no estimate, and why.
+def _why_no_estimate(
+    violation: models.GateViolation, report: models.Report, alpha: float
+) -> str | None:
+    """Returns why a failed gate gets no estimate; None when it gets one."""
+    if violation.metric not in _run_time_metrics(violation.aspect):
+        usable = [m for name in report.aspects for m in _run_time_metrics(name)]
+        if not usable:
+            return (
+                "it needs a metric of the whole run's time, and this report "
+                "has none"
+            )
+        return (
+            f"it needs a metric of the whole run's time ({', '.join(usable)})"
+        )
+    if violation.p_value is not None and violation.p_value >= alpha:
+        return f"the change is not significant (p = {violation.p_value:.2g})"
+    if _extra_time_pct(violation) is None:
+        return f"{violation.metric} dropped to 0"
+    return None
+
+
+def _count(baseline: float, candidate: float, noun: str) -> str:
+    """Formats a count of both groups: ``10 steps`` or ``20 vs 12 steps``."""
+    counts = list(
+        dict.fromkeys(f"{count:,.0f}" for count in (baseline, candidate))
+    )
+    return f"{' vs '.join(counts)} {noun}{'' if counts == ['1'] else 's'}"
+
+
+def _basis(
+    violation: models.GateViolation, report: models.Report, warmup_steps: int
+) -> str:
+    """Says how much was measured: steps, warm-up setting and runs."""
+    baseline = report.groups[0]
+    candidate = next(
+        group
+        for group in report.groups[1:]
+        if group.label == violation.candidate
+    )
+    columns = (baseline.label, candidate.label)
+    if report.mode == "pair":
+        columns = ("baseline", "candidate")
+    parts = []
+    summary = report.aspects[violation.aspect].summary
+    for row in summary.iter_rows(named=True):
+        steps = [row[c] for c in columns if row.get(c) is not None]
+        if row["metric"] == "total_steps" and len(steps) == 2:
+            parts.append(_count(steps[0], steps[1], "step"))
+    # The setting, because nothing is skipped when a run has too few steps.
+    parts.append(
+        f"--warmup-steps {warmup_steps}"
+        if warmup_steps
+        else "no warm-up skipped"
+    )
+    runs = (len(baseline.trials), len(candidate.trials))
+    each = " each" if runs[0] == runs[1] else ""
+    parts.append(_count(*runs, "run") + each)
+    return ", ".join(parts)
+
+
+def _describe(cost: models.CostEstimate, basis: str) -> str:
+    """Returns the amount, how it was worked out and what it is based on."""
+    inputs = cost.inputs
+    label = inputs.currency
+    if label[-1:].isalpha():
+        label += " "
+    price = inputs.cost_per_gpu_hour
+    price_text = f"{price:,.2f}" if round(price, 2) == price else f"{price:,}"
+    amount_text = (
+        f"{cost.monthly_cost:,.{0 if cost.monthly_cost >= 100 else 2}f}"
+    )
+    return (
+        f"Estimated cost: +{label}{amount_text}/month if the same work is "
+        f"still done (+{cost.extra_time_pct:,.2f}% run time × "
+        f"{inputs.gpus:,} GPU{'' if inputs.gpus == 1 else 's'} × "
+        f"{inputs.hours_per_month:g} h × {label}{price_text}; {basis})"
+    )
+
+
+def with_costs(report: models.Report) -> list[models.GateViolation]:
+    """Adds an estimate, or the reason there is none, to every failed gate.
 
     Args:
-        report: A report whose config has cost inputs.
+        report: A report with its config.
 
     Returns:
-        One sentence or two per reason; empty when every failed gate has an
-        estimate.
+        The violations with ``cost`` and ``cost_message`` set; unchanged when
+        the config has no cost inputs.
     """
-    messages = []
-    partial: dict[str, None] = {}
+    config = report.config
+    if config is None or config.cost is None:
+        return report.violations
+    violations = []
+    first_metrics: dict[str | None, str] = {}
     for violation in report.violations:
-        if violation.cost is not None:
-            continue
-        metric, aspect = violation.metric, violation.aspect
-        if metric not in _run_time_metrics(aspect):
-            partial[f"'{metric}' ({aspect})"] = None
-            continue
-        messages.append(
-            f"No cost estimate for '{metric}' ({aspect}, "
-            f"{violation.candidate}): it dropped to 0."
+        reason = _why_no_estimate(violation, report, config.alpha)
+        cost = None if reason else estimate(violation, config.cost)
+        if cost is None:
+            message = f"No cost estimate: {reason}"
+        else:
+            message = _describe(
+                cost, _basis(violation, report, config.warmup_steps)
+            )
+            first = first_metrics.setdefault(
+                violation.candidate, violation.metric
+            )
+            if first != violation.metric:
+                message += (
+                    f". Don't add it to the {first} estimate: both are the "
+                    "same slowdown"
+                )
+        violations.append(
+            dataclasses.replace(violation, cost=cost, cost_message=message)
         )
-    if partial:
-        usable = [m for name in report.aspects for m in _run_time_metrics(name)]
-        messages.append(
-            f"No cost estimate for {', '.join(partial)}: a cost needs a "
-            "metric of the whole run's time. This report has "
-            f"{', '.join(usable) or 'none'}."
-        )
-    return messages
+    return violations

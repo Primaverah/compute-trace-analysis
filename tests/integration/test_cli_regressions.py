@@ -517,26 +517,73 @@ def test_incomplete_cost_options_are_an_error(
     assert "missing: gpus, hours_per_month" in stderr
 
 
-def test_cost_options_without_an_estimate_warn(
-    slower_runs: pathlib.Path,
+def test_reports_show_the_cost_of_a_failed_gate(
+    slower_runs: pathlib.Path, tmp_path: pathlib.Path
 ) -> None:
     exit_code, stdout, stderr = _compare_slower(
         slower_runs,
         *_COST_ARGS,
         "--gate=p99_step_ms:5%,mean_step_ms:5%",
-        "--format=json",
+        f"--out-dir={tmp_path}",
     )
-    assert exit_code == 2
-    assert len(json.loads(stdout)["violations"]) == 2
-    assert "No cost estimate for 'p99_step_ms' (latency): " in stderr
+    assert (exit_code, stderr) == (2, "")
+    exported = json.loads((tmp_path / "report.json").read_text())
+    mean, p99 = exported["gate_violations"]
+    assert mean["cost"]["monthly_cost"] == pytest.approx(9_216)
+    assert mean["cost_message"].startswith("Estimated cost: +$9,216/month if")
+    assert mean["cost_message"].endswith(
+        "; 20 steps, no warm-up skipped, 1 run each)"
+    )
+    assert p99["cost"] is None
+    assert p99["cost_message"].startswith("No cost estimate: it needs a metric")
 
+    printed = " ".join(stdout.split())
+    markdown = (tmp_path / "report.md").read_text().replace("\\$", "$")
+    for violation in (mean, p99):
+        assert violation["cost_message"] in printed
+        assert f"\n  - {violation['cost_message']}\n" in markdown
+
+
+def test_noise_between_runs_fails_the_gate_without_an_amount(
+    tmp_path: pathlib.Path,
+) -> None:
+    for name, compute_ms in {
+        "a0": 2.0,
+        "a1": 3.0,
+        "b0": 2.1,
+        "b1": 3.4,
+    }.items():
+        trtexec.write_timing(tmp_path / f"{name}.json", compute_ms=compute_ms)
+    manifest_path = tmp_path / "noise.yaml"
+    manifest_path.write_text(
+        """
+groups:
+  - {id: a, trials: [a0.json, a1.json]}
+  - {id: b, trials: [b0.json, b1.json]}
+config: {gates: {mean_step_ms: 5}}
+"""
+    )
+    result = cli_runner.invoke(
+        cli_app.app, ["compare", f"--manifest={manifest_path}", *_COST_ARGS]
+    )
+    assert (result.exit_code, result.stderr) == (2, "")
+    printed = " ".join(result.stdout.split())
+    assert "Gate failed on 'mean_step_ms'" in printed
+    assert "No cost estimate: the change is not significant (p = 0." in printed
+    assert "/month" not in printed
+
+
+def test_cost_options_without_a_gate_warn(slower_runs: pathlib.Path) -> None:
     exit_code, _, stderr = _compare_slower(slower_runs, *_COST_ARGS)
     assert exit_code == 0
     assert "no effect without a gate" in stderr
 
 
-def test_no_cost_warnings_without_cost_options(
+def test_no_costs_are_shown_without_cost_options(
     slower_runs: pathlib.Path,
 ) -> None:
-    exit_code, _, stderr = _compare_slower(slower_runs, "--gate=p99_step_ms:5%")
+    exit_code, stdout, stderr = _compare_slower(
+        slower_runs, "--gate=mean_step_ms:5%"
+    )
     assert (exit_code, stderr) == (2, "")
+    assert "cost" not in stdout

@@ -4,18 +4,25 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import dataclasses
+import json
 import math
 import pathlib
 from typing import Any
 
+import numpy as np
 import polars as pl
 import pytest
 
+import cta
 from cta import cost
 from cta import gating
 from cta import models
 from cta import plugins
 from cta.analysis import stats
+
+_REAL_TRTEXEC_DIR = (
+    pathlib.Path(__file__).resolve().parents[1] / "data_real" / "k" / "trtexec"
+)
 
 # The example of issue #59: $115,200 a month.
 _INPUTS = models.CostInputs(
@@ -88,48 +95,190 @@ def test_unknown_direction_has_no_estimate() -> None:
     assert cost.estimate(unknown, _INPUTS) is None
 
 
-def _report(
-    aspects: tuple[str, ...], violations: list[models.GateViolation]
-) -> models.Report:
-    """Builds a report with estimates where there can be one."""
-    return models.Report(
-        mode="pair",
-        groups=(),
-        aspects={a: models.AspectResult(a, a, pl.DataFrame()) for a in aspects},
-        violations=[
-            dataclasses.replace(v, cost=cost.estimate(v, _INPUTS))
-            for v in violations
+def _costed_gates(
+    trials: list[dict[str, list[float]]],
+    *,
+    aspect: str = "latency",
+    warmup_steps: int = 0,
+    inputs: models.CostInputs | None = _INPUTS,
+) -> list[models.GateViolation]:
+    """Gates every metric but total_steps at 5% and adds the costs.
+
+    Args:
+        trials: Per group, metric name -> one value per run.
+        aspect: Aspect that reports the metrics.
+        warmup_steps: The warm-up setting of the comparison.
+        inputs: The price and run size.
+
+    Returns:
+        The failed gates of the groups ``g1``, ``g2`` and so on.
+    """
+    labels = [f"g{i}" for i in range(len(trials))]
+    summary = stats.compare_scalar_metrics(
+        [(name, "", name != "throughput_per_s") for name in trials[0]],
+        labels,
+        trials,
+    )
+    aspects = {aspect: models.AspectResult(aspect, aspect, summary)}
+    gates = {name: 5.0 for name in trials[0] if name != "total_steps"}
+    groups = []
+    for label, metrics in zip(labels, trials, strict=True):
+        run_count = len(next(iter(metrics.values())))
+        runs = (models.RunBundle(label, label, {}),) * run_count
+        groups.append(models.TrialGroup(label, label, runs))
+    report = models.Report(
+        mode="pair" if len(trials) == 2 else "multi",
+        groups=tuple(groups),
+        aspects=aspects,
+        violations=gating.evaluate_gates(aspects, gates, labels),
+        config=models.AnalysisConfig(cost=inputs, warmup_steps=warmup_steps),
+    )
+    return cost.with_costs(report)
+
+
+def test_message_shows_the_amount_and_what_it_is_based_on() -> None:
+    (violation,) = _costed_gates(
+        [
+            {"mean_step_ms": [100.0], "total_steps": [10.0]},
+            {"mean_step_ms": [108.0], "total_steps": [10.0]},
+        ]
+    )
+    assert violation.cost_message == (
+        "Estimated cost: +$9,216/month if the same work is still done "
+        "(+8.00% run time × 64 GPUs × 720 h × $2.50; 10 steps, no warm-up "
+        "skipped, 1 run each)"
+    )
+
+
+def test_message_names_both_sides_when_they_differ() -> None:
+    slow, slower = _costed_gates(
+        [
+            {"mean_step_ms": [1.0] * 3, "total_steps": [4_887.0] * 3},
+            {"mean_step_ms": [2.0] * 3, "total_steps": [4_887.0] * 3},
+            {"mean_step_ms": [3.0], "total_steps": [1.0]},
         ],
+        warmup_steps=2,
+    )
+    assert slow.cost_message is not None
+    assert "; 4,887 steps, --warmup-steps 2, 3 runs each)" in slow.cost_message
+    assert slower.cost_message is not None
+    assert "; 4,887 vs 1 steps, --warmup-steps 2, 3 vs 1 runs)" in (
+        slower.cost_message
     )
 
 
-def test_missing_estimates_name_the_metrics_that_have_one() -> None:
-    violations = [
-        *_failed_gates("latency", "mean_step_ms", [1.0, 2.0]),
-        *_failed_gates("latency", "p99_step_ms", [1.0, 2.0, 3.0]),
-        *_failed_gates("overlap", "exposed_comm_ms", [1.0, 2.0]),
-    ]
-    assert cost.missing_estimates(_report(("latency",), violations)) == [
-        "No cost estimate for 'p99_step_ms' (latency), 'exposed_comm_ms' "
-        "(overlap): a cost needs a metric of the whole run's time. This report "
-        "has mean_step_ms, throughput_per_s."
-    ]
-
-
-def test_missing_estimates_without_any_run_time_metric() -> None:
-    violations = _failed_gates("critical_path", "critical_path_us", [1.0, 2.0])
-    (message,) = cost.missing_estimates(_report(("critical_path",), violations))
-    assert message.endswith("This report has none.")
-
-
-def test_missing_estimates_name_the_candidate_that_dropped_to_zero() -> None:
-    violations = _failed_gates(
-        "latency", "throughput_per_s", [100.0, 50.0, 0.0], lower_is_better=False
+def test_message_without_a_step_count() -> None:
+    (violation,) = _costed_gates(
+        [{"mean_step_ms": [100.0]}, {"mean_step_ms": [108.0]}]
     )
-    assert cost.missing_estimates(_report(("latency",), violations)) == [
-        "No cost estimate for 'throughput_per_s' (latency, g2): "
-        "it dropped to 0."
+    assert violation.cost_message is not None
+    assert "× $2.50; no warm-up skipped, 1 run each)" in violation.cost_message
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"currency": "EUR"}, "+EUR 9,216/month if"),
+        ({"currency": "EUR"}, "× 720 h × EUR 2.50;"),
+        ({"currency": "US$"}, "+US$9,216/month if"),
+        ({"currency": ""}, "+9,216/month if"),
+        ({"gpus": 1}, "+$144/month if"),
+        ({"gpus": 1}, "× 1 GPU × 720 h"),
+        ({"gpus": 1, "hours_per_month": 100.5}, "+$20.10/month if"),
+        ({"gpus": 1, "hours_per_month": 100.5}, "× 100.5 h ×"),
+        ({"gpus": 16_384}, "+$2,359,296/month if"),
+        ({"cost_per_gpu_hour": 1.006}, "× $1.006;"),
+        ({"cost_per_gpu_hour": 0.004}, "× $0.004;"),
+    ],
+)
+def test_amounts_are_formatted_for_reading(
+    changes: dict[str, Any], expected: str
+) -> None:
+    (violation,) = _costed_gates(
+        [{"mean_step_ms": [100.0]}, {"mean_step_ms": [108.0]}],
+        inputs=dataclasses.replace(_INPUTS, **changes),
+    )
+    assert violation.cost_message is not None
+    assert expected in violation.cost_message
+
+
+def test_only_a_second_estimate_of_a_candidate_warns_about_adding() -> None:
+    violations = _costed_gates(
+        [
+            {"mean_step_ms": [100.0], "throughput_per_s": [10.0]},
+            {"mean_step_ms": [125.0], "throughput_per_s": [8.0]},
+            {"mean_step_ms": [100.0], "throughput_per_s": [5.0]},
+        ]
+    )
+    warns = [
+        (v.metric, v.candidate, "Don't add it" in (v.cost_message or ""))
+        for v in violations
     ]
+    assert warns == [
+        ("mean_step_ms", "g1", False),
+        ("throughput_per_s", "g1", True),
+        ("throughput_per_s", "g2", False),
+    ]
+    assert violations[1].cost_message is not None
+    assert "to the mean_step_ms estimate" in violations[1].cost_message
+
+
+def test_an_insignificant_change_has_no_estimate() -> None:
+    noisy = [{"mean_step_ms": [90.0, 110.0]}, {"mean_step_ms": [95.0, 125.0]}]
+    (violation,) = _costed_gates(noisy)
+    assert violation.p_value is not None
+    assert violation.p_value > 0.05
+    assert violation.cost is None
+    assert violation.cost_message is not None
+    assert violation.cost_message.startswith(
+        "No cost estimate: the change is not significant (p = 0."
+    )
+
+    steady = [
+        {"mean_step_ms": [100.0, 101.0]},
+        {"mean_step_ms": [150.0, 151.0]},
+    ]
+    (violation,) = _costed_gates(steady)
+    assert violation.p_value is not None
+    assert violation.p_value < 0.05
+    assert violation.cost is not None
+
+
+@pytest.mark.parametrize(
+    ("aspect", "metric", "candidate", "reason"),
+    [
+        (
+            "latency",
+            "p99_step_ms",
+            2.0,
+            "it needs a metric of the whole run's time (mean_step_ms, "
+            "throughput_per_s)",
+        ),
+        (
+            "critical_path",
+            "critical_path_us",
+            2.0,
+            "it needs a metric of the whole run's time, and this report has "
+            "none",
+        ),
+        ("latency", "throughput_per_s", 0.0, "throughput_per_s dropped to 0"),
+    ],
+)
+def test_message_says_why_there_is_no_estimate(
+    aspect: str, metric: str, candidate: float, reason: str
+) -> None:
+    (violation,) = _costed_gates(
+        [{metric: [1.0]}, {metric: [candidate]}], aspect=aspect
+    )
+    assert violation.cost is None
+    assert violation.cost_message == f"No cost estimate: {reason}"
+
+
+def test_no_message_without_cost_inputs() -> None:
+    (violation,) = _costed_gates(
+        [{"mean_step_ms": [100.0]}, {"mean_step_ms": [108.0]}], inputs=None
+    )
+    assert (violation.cost, violation.cost_message) == (None, None)
 
 
 @pytest.mark.parametrize(
@@ -265,3 +414,41 @@ def test_unknown_missing_and_invalid_options_are_rejected(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         cost.inputs_from_options(options)
+
+
+def test_real_cost_matches_the_recorded_query_times(
+    tmp_path: pathlib.Path,
+) -> None:
+    runs = [
+        _REAL_TRTEXEC_DIR / name for name in ("resnet50_fp16", "resnet50_fp32")
+    ]
+    if not all((run / "times.json").exists() for run in runs):
+        pytest.skip(
+            "real captures not fetched (python scripts/fetch_real_traces.py k)"
+        )
+    fp16_ms, fp32_ms = (
+        np.mean(
+            [
+                query["latencyMs"]
+                for query in json.loads((run / "times.json").read_text())
+            ]
+        )
+        for run in runs
+    )
+    by_step_time, by_throughput = cta.compare(
+        *runs,
+        aspects=["latency"],
+        gates={"mean_step_ms": 5.0, "throughput_per_s": 5.0},
+        cache_dir=tmp_path,
+        cost=_INPUTS,
+    ).violations
+    assert by_step_time.cost is not None
+    assert by_step_time.cost.monthly_cost == pytest.approx(
+        115_200 * (fp32_ms / fp16_ms - 1), rel=1e-3
+    )
+    assert by_throughput.cost is not None
+    assert by_throughput.cost.monthly_cost == pytest.approx(
+        by_step_time.cost.monthly_cost, rel=0.01
+    )
+    assert by_step_time.cost_message is not None
+    assert "4,887 vs 1,563 steps" in by_step_time.cost_message

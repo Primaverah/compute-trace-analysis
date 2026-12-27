@@ -11,6 +11,7 @@ from cpython.unicode cimport PyUnicode_DecodeUTF8
 
 import numpy as np
 
+cdef uint64_t _TAG_MAX = 0xFFFFFFFFULL
 cdef uint64_t _I64_MAX_U = 0x7FFFFFFFFFFFFFFFULL
 
 
@@ -33,6 +34,22 @@ cdef inline bint _read_varint(
             return True
         shift += 7
     return False
+
+
+cdef inline bint _read_tag(
+    const unsigned char* data,
+    size_t end,
+    size_t* pos,
+    uint32_t* field_num,
+    uint32_t* wire,
+) noexcept nogil:
+    """Reads a field tag; fails on field 0 and on tags wider than 32 bits."""
+    cdef uint64_t tag = 0
+    if not _read_varint(data, end, pos, &tag) or not 8 <= tag <= _TAG_MAX:
+        return False
+    field_num[0] = <uint32_t>(tag >> 3)
+    wire[0] = <uint32_t>(tag & 7)
+    return True
 
 
 cdef inline uint64_t _read_le64(const unsigned char* p) noexcept nogil:
@@ -172,11 +189,11 @@ cdef class ProtoFrameSplitter:
                             tag = self.varint_acc
                             self.varint_acc = 0
                             self.varint_shift = 0
+                            if not 8 <= tag <= _TAG_MAX:
+                                err = 3
+                                break
                             field_num = <uint32_t>(tag >> 3)
                             wire = <uint32_t>(tag & 7)
-                            if field_num == 0:
-                                err = 3  # field 0
-                                break
                             if field_num == self.target_field and wire == 2:
                                 self.state = _FS_LEN
                             elif wire == 0:
@@ -284,7 +301,7 @@ cdef class ProtoFrameSplitter:
             if err == 2:
                 raise ValueError("malformed protobuf varint")
             if err == 3:
-                raise ValueError("invalid protobuf tag (field 0)")
+                raise ValueError("invalid protobuf tag")
             if err == 4:
                 raise ValueError("unsupported protobuf wire type")
             if err == 5:
@@ -315,21 +332,20 @@ def message_fields(const unsigned char[::1] payload) -> list[tuple[int, object]]
         return out
     cdef const unsigned char* data = &payload[0]
     cdef size_t pos = 0
-    cdef uint64_t tag = 0, v = 0
-    cdef uint32_t w
+    cdef uint64_t v = 0
+    cdef uint32_t f, w
     while pos < size:
-        if not _read_varint(data, size, &pos, &tag) or not 8 <= tag <= 0xFFFFFFFF:
+        if not _read_tag(data, size, &pos, &f, &w):
             raise ValueError("invalid protobuf message")
-        w = <uint32_t>(tag & 7)
         if w == 0:
             if not _read_varint(data, size, &pos, &v):
                 raise ValueError("invalid protobuf message")
-            out.append((<uint32_t>(tag >> 3), <int64_t>v))
+            out.append((f, <int64_t>v))
         elif w == 2:
             if not _read_varint(data, size, &pos, &v) or v > <uint64_t>(size - pos):
                 raise ValueError("invalid protobuf message")
             out.append((
-                <uint32_t>(tag >> 3),
+                f,
                 PyBytes_FromStringAndSize(<const char*>data + pos, <Py_ssize_t>v),
             ))
             pos += <size_t>v
@@ -345,17 +361,13 @@ cdef tuple _decode_iid_name(
     const unsigned char* data, size_t start, size_t end
 ):
     cdef size_t pos = start
-    cdef uint64_t tag = 0, v = 0, iid = 0
+    cdef uint64_t v = 0, iid = 0
     cdef uint32_t f, w
     cdef bint has_iid = False, has_name = False
     cdef const unsigned char* ptr = NULL
     cdef size_t slen = 0
     while pos < end:
-        if not _read_varint(data, end, &pos, &tag):
-            raise ValueError("invalid Perfetto protobuf")
-        f = <uint32_t>(tag >> 3)
-        w = <uint32_t>(tag & 7)
-        if f == 0:
+        if not _read_tag(data, end, &pos, &f, &w):
             raise ValueError("invalid Perfetto protobuf")
         if f == 1 and w == 0:
             if not _read_varint(data, end, &pos, &iid):
@@ -380,7 +392,7 @@ cdef tuple _decode_debug_ann(
     """Decodes DebugAnnotation -> (name_or_None, name_iid_or_None, vkind, val, dict_entries)."""
     # vkind: 0=none, 1=bool, 2=uint, 3=int, 4=double, 5=str, 6=json, 7=str_iid
     cdef size_t pos = start
-    cdef uint64_t tag = 0, v = 0, uval = 0, name_iid = 0
+    cdef uint64_t v = 0, uval = 0, name_iid = 0
     cdef int64_t ival = 0
     cdef double dval = 0.0
     cdef bint bval = False, has_name = False, has_name_iid = False
@@ -392,11 +404,7 @@ cdef tuple _decode_debug_ann(
     cdef uint32_t f, w
     cdef list entries = []
     while pos < end:
-        if not _read_varint(data, end, &pos, &tag):
-            raise ValueError("invalid Perfetto protobuf")
-        f = <uint32_t>(tag >> 3)
-        w = <uint32_t>(tag & 7)
-        if f == 0:
+        if not _read_tag(data, end, &pos, &f, &w):
             raise ValueError("invalid Perfetto protobuf")
         if f == 1 and w == 0:
             if not _read_varint(data, end, &pos, &name_iid):
@@ -483,15 +491,11 @@ cdef dict _decode_track_descriptor(
     const unsigned char* data, size_t start, size_t end
 ):
     cdef size_t pos = start, spos, send
-    cdef uint64_t tag = 0, v = 0, stag = 0, sv = 0
+    cdef uint64_t v = 0, sv = 0
     cdef uint32_t f, w, sf, sw
     cdef dict out = {}
     while pos < end:
-        if not _read_varint(data, end, &pos, &tag):
-            raise ValueError("invalid Perfetto protobuf")
-        f = <uint32_t>(tag >> 3)
-        w = <uint32_t>(tag & 7)
-        if f == 0:
+        if not _read_tag(data, end, &pos, &f, &w):
             raise ValueError("invalid Perfetto protobuf")
         if f == 1 and w == 0:
             if not _read_varint(data, end, &pos, &v):
@@ -519,11 +523,7 @@ cdef dict _decode_track_descriptor(
             pos = send
             out["has_process"] = True
             while spos < send:
-                if not _read_varint(data, send, &spos, &stag):
-                    raise ValueError("invalid Perfetto protobuf")
-                sf = <uint32_t>(stag >> 3)
-                sw = <uint32_t>(stag & 7)
-                if sf == 0:
+                if not _read_tag(data, send, &spos, &sf, &sw):
                     raise ValueError("invalid Perfetto protobuf")
                 if sf == 1 and sw == 0:
                     if not _read_varint(data, send, &spos, &sv):
@@ -545,11 +545,7 @@ cdef dict _decode_track_descriptor(
             pos = send
             out["has_thread"] = True
             while spos < send:
-                if not _read_varint(data, send, &spos, &stag):
-                    raise ValueError("invalid Perfetto protobuf")
-                sf = <uint32_t>(stag >> 3)
-                sw = <uint32_t>(stag & 7)
-                if sf == 0:
+                if not _read_tag(data, send, &spos, &sf, &sw):
                     raise ValueError("invalid Perfetto protobuf")
                 if sf == 1 and sw == 0:
                     if not _read_varint(data, send, &spos, &sv):
@@ -577,16 +573,12 @@ cdef dict _decode_track_event(
     const unsigned char* data, size_t start, size_t end
 ):
     cdef size_t pos = start, spos, send
-    cdef uint64_t tag = 0, v = 0, stag = 0, sv = 0
+    cdef uint64_t v = 0, sv = 0
     cdef uint32_t f, w, sf, sw
     cdef dict out = {"anns": []}
     cdef dict leg
     while pos < end:
-        if not _read_varint(data, end, &pos, &tag):
-            raise ValueError("invalid Perfetto protobuf")
-        f = <uint32_t>(tag >> 3)
-        w = <uint32_t>(tag & 7)
-        if f == 0:
+        if not _read_tag(data, end, &pos, &f, &w):
             raise ValueError("invalid Perfetto protobuf")
         if f == 1 and w == 0:
             if not _read_varint(data, end, &pos, &v):
@@ -630,11 +622,7 @@ cdef dict _decode_track_event(
             pos = send
             leg = {}
             while spos < send:
-                if not _read_varint(data, send, &spos, &stag):
-                    raise ValueError("invalid Perfetto protobuf")
-                sf = <uint32_t>(stag >> 3)
-                sw = <uint32_t>(stag & 7)
-                if sf == 0:
+                if not _read_tag(data, send, &spos, &sf, &sw):
                     raise ValueError("invalid Perfetto protobuf")
                 if sf == 1 and sw == 0:
                     if not _read_varint(data, send, &spos, &sv):
@@ -664,7 +652,7 @@ cdef tuple _decode_chrome_arg(
     """Decodes ChromeEvent.Arg -> (name_or_None, name_idx_or_None, vkind, val)."""
     # vkind: 0=none, 1=bool, 2=uint, 3=int, 4=double, 5=str, 6=json
     cdef size_t pos = start
-    cdef uint64_t tag = 0, v = 0, uval = 0
+    cdef uint64_t v = 0, uval = 0
     cdef int64_t ival = 0
     cdef double dval = 0.0
     cdef bint bval = False, has_name = False, has_idx = False
@@ -675,11 +663,7 @@ cdef tuple _decode_chrome_arg(
     cdef size_t slen = 0
     cdef int vkind = 0
     while pos < end:
-        if not _read_varint(data, end, &pos, &tag):
-            raise ValueError("invalid Perfetto protobuf")
-        f = <uint32_t>(tag >> 3)
-        w = <uint32_t>(tag & 7)
-        if f == 0:
+        if not _read_tag(data, end, &pos, &f, &w):
             raise ValueError("invalid Perfetto protobuf")
         if f == 1 and w == 2:
             if not _read_varint(data, end, &pos, &v) or v > <uint64_t>(end - pos):
@@ -758,7 +742,7 @@ cdef tuple _decode_chrome_bundle(
     const unsigned char* data, size_t start, size_t end
 ):
     cdef size_t pos = start, epos, eend
-    cdef uint64_t tag = 0, v = 0, etag = 0, ev = 0
+    cdef uint64_t v = 0, ev = 0
     cdef uint32_t f, w, ef, ew
     cdef list events = []
     cdef list string_table = []
@@ -771,11 +755,7 @@ cdef tuple _decode_chrome_bundle(
     cdef list args
 
     while pos < end:
-        if not _read_varint(data, end, &pos, &tag):
-            raise ValueError("invalid Perfetto protobuf")
-        f = <uint32_t>(tag >> 3)
-        w = <uint32_t>(tag & 7)
-        if f == 0:
+        if not _read_tag(data, end, &pos, &f, &w):
             raise ValueError("invalid Perfetto protobuf")
         if f == 1 and w == 2:  # ChromeEvent
             if not _read_varint(data, end, &pos, &v) or v > <uint64_t>(end - pos):
@@ -797,11 +777,7 @@ cdef tuple _decode_chrome_bundle(
             dur = 0
             args = []
             while epos < eend:
-                if not _read_varint(data, eend, &epos, &etag):
-                    raise ValueError("invalid Perfetto protobuf")
-                ef = <uint32_t>(etag >> 3)
-                ew = <uint32_t>(etag & 7)
-                if ef == 0:
+                if not _read_tag(data, eend, &epos, &ef, &ew):
                     raise ValueError("invalid Perfetto protobuf")
                 if ef == 1 and ew == 2:
                     if not _read_varint(data, eend, &epos, &ev) or ev > <uint64_t>(eend - epos):
@@ -876,16 +852,12 @@ def decode_perfetto_packet(const unsigned char[::1] payload) -> dict[str, object
         return out
     cdef const unsigned char* data = &payload[0]
     cdef size_t pos = 0, spos, send, dpos, dend
-    cdef uint64_t tag = 0, v = 0, stag = 0, sv = 0, dtag = 0, dv = 0
+    cdef uint64_t v = 0, sv = 0, dv = 0
     cdef uint32_t f, w, sf, sw, df, dw
     cdef list ev_names, ann_names, ann_strs
 
     while pos < size:
-        if not _read_varint(data, size, &pos, &tag):
-            raise ValueError("invalid Perfetto protobuf")
-        f = <uint32_t>(tag >> 3)
-        w = <uint32_t>(tag & 7)
-        if f == 0:
+        if not _read_tag(data, size, &pos, &f, &w):
             raise ValueError("invalid Perfetto protobuf")
         if f == 8 and w == 0:  # timestamp
             if not _read_varint(data, size, &pos, &v):
@@ -906,11 +878,7 @@ def decode_perfetto_packet(const unsigned char[::1] payload) -> dict[str, object
             send = pos + <size_t>v
             pos = send
             while spos < send:
-                if not _read_varint(data, send, &spos, &stag):
-                    raise ValueError("invalid Perfetto protobuf")
-                sf = <uint32_t>(stag >> 3)
-                sw = <uint32_t>(stag & 7)
-                if sf == 0:
+                if not _read_tag(data, send, &spos, &sf, &sw):
                     raise ValueError("invalid Perfetto protobuf")
                 if sf == 11 and sw == 2:  # track_event_defaults
                     if not _read_varint(data, send, &spos, &sv) or sv > <uint64_t>(send - spos):
@@ -919,11 +887,7 @@ def decode_perfetto_packet(const unsigned char[::1] payload) -> dict[str, object
                     dend = spos + <size_t>sv
                     spos = dend
                     while dpos < dend:
-                        if not _read_varint(data, dend, &dpos, &dtag):
-                            raise ValueError("invalid Perfetto protobuf")
-                        df = <uint32_t>(dtag >> 3)
-                        dw = <uint32_t>(dtag & 7)
-                        if df == 0:
+                        if not _read_tag(data, dend, &dpos, &df, &dw):
                             raise ValueError("invalid Perfetto protobuf")
                         if df == 11 and dw == 0:
                             if not _read_varint(data, dend, &dpos, &dv):
@@ -945,11 +909,7 @@ def decode_perfetto_packet(const unsigned char[::1] payload) -> dict[str, object
             ann_names = out.setdefault("intern_ann_names", [])
             ann_strs = out.setdefault("intern_ann_strs", [])
             while spos < send:
-                if not _read_varint(data, send, &spos, &stag):
-                    raise ValueError("invalid Perfetto protobuf")
-                sf = <uint32_t>(stag >> 3)
-                sw = <uint32_t>(stag & 7)
-                if sf == 0:
+                if not _read_tag(data, send, &spos, &sf, &sw):
                     raise ValueError("invalid Perfetto protobuf")
                 if (sf == 2 or sf == 3 or sf == 29) and sw == 2:
                     if not _read_varint(data, send, &spos, &sv) or sv > <uint64_t>(send - spos):
@@ -1519,7 +1479,7 @@ cdef int _apply_xstat_nogil(
     _XpEvAcc* acc,
 ) noexcept nogil:
     cdef size_t pos = start
-    cdef uint64_t tag = 0, v = 0, u64_val = 0
+    cdef uint64_t v = 0, u64_val = 0
     cdef uint32_t field_num, wire
     cdef int64_t meta_id = 0, i64_val = 0, iv = 0
     cdef double dbl_val = 0.0
@@ -1535,11 +1495,7 @@ cdef int _apply_xstat_nogil(
     cdef int flen
 
     while pos < end:
-        if not _read_varint(data, end, &pos, &tag):
-            return -1
-        field_num = <uint32_t>(tag >> 3)
-        wire = <uint32_t>(tag & 7)
-        if field_num == 0:
+        if not _read_tag(data, end, &pos, &field_num, &wire):
             return -1
         if field_num == 1 and wire == 0:
             if not _read_varint(data, end, &pos, &v):
@@ -1692,7 +1648,7 @@ def parse_xplane(const unsigned char[::1] payload):
     cdef _XpI64Vec op_start, op_end, op_stream, op_dev, op_corr
 
     cdef size_t pos = 0, epos, eend, spos, send, lpos, lend, mpos, mend
-    cdef uint64_t tag = 0, v = 0, etag = 0, ev_len = 0, stag = 0, sv = 0
+    cdef uint64_t v = 0, ev_len = 0, sv = 0
     cdef uint32_t field_num, wire, ef, ew, sf, sw
     cdef const unsigned char* plane_ptr = NULL
     cdef size_t plane_len = 0
@@ -1751,11 +1707,7 @@ def parse_xplane(const unsigned char[::1] payload):
 
             # Pass 1: parse top-level XPlane, metadata maps, and line headers.
             while err == 0 and pos < size:
-                if not _read_varint(data, size, &pos, &tag):
-                    err = 1; break
-                field_num = <uint32_t>(tag >> 3)
-                wire = <uint32_t>(tag & 7)
-                if field_num == 0:
+                if not _read_tag(data, size, &pos, &field_num, &wire):
                     err = 1; break
                 if field_num == 2 and wire == 2:
                     if not _read_varint(data, size, &pos, &v) or v > <uint64_t>(size - pos):
@@ -1772,11 +1724,7 @@ def parse_xplane(const unsigned char[::1] payload):
                     line_id = 0; ts_ns = 0
                     name_off = 0; name_len = 0; disp_off = 0; disp_len = 0
                     while lpos < lend:
-                        if not _read_varint(data, lend, &lpos, &etag):
-                            err = 1; break
-                        ef = <uint32_t>(etag >> 3)
-                        ew = <uint32_t>(etag & 7)
-                        if ef == 0:
+                        if not _read_tag(data, lend, &lpos, &ef, &ew):
                             err = 1; break
                         if ef == 1 and ew == 0:
                             if not _read_varint(data, lend, &lpos, &ev_len):
@@ -1826,11 +1774,7 @@ def parse_xplane(const unsigned char[::1] payload):
                     eme.disp_off = 0; eme.disp_len = 0
                     eme.msg_start = 0; eme.msg_end = 0; eme.has_stats = 0
                     while epos < eend:
-                        if not _read_varint(data, eend, &epos, &etag):
-                            err = 1; break
-                        ef = <uint32_t>(etag >> 3)
-                        ew = <uint32_t>(etag & 7)
-                        if ef == 0:
+                        if not _read_tag(data, eend, &epos, &ef, &ew):
                             err = 1; break
                         if ef == 1 and ew == 0:
                             if not _read_varint(data, eend, &epos, &ev_len):
@@ -1845,11 +1789,7 @@ def parse_xplane(const unsigned char[::1] payload):
                             eme.disp_off = 0; eme.disp_len = 0
                             eme.has_stats = 0
                             while mpos < mend:
-                                if not _read_varint(data, mend, &mpos, &stag):
-                                    err = 1; break
-                                sf = <uint32_t>(stag >> 3)
-                                sw = <uint32_t>(stag & 7)
-                                if sf == 0:
+                                if not _read_tag(data, mend, &mpos, &sf, &sw):
                                     err = 1; break
                                 if sf == 2 and sw == 2:
                                     if not _read_varint(data, mend, &mpos, &sv) or sv > <uint64_t>(mend - mpos):
@@ -1886,11 +1826,7 @@ def parse_xplane(const unsigned char[::1] payload):
                     map_key = 0
                     name_off = 0; name_len = 0
                     while epos < eend:
-                        if not _read_varint(data, eend, &epos, &etag):
-                            err = 1; break
-                        ef = <uint32_t>(etag >> 3)
-                        ew = <uint32_t>(etag & 7)
-                        if ef == 0:
+                        if not _read_tag(data, eend, &epos, &ef, &ew):
                             err = 1; break
                         if ef == 1 and ew == 0:
                             if not _read_varint(data, eend, &epos, &ev_len):
@@ -1902,11 +1838,7 @@ def parse_xplane(const unsigned char[::1] payload):
                             mpos = epos; mend = epos + <size_t>ev_len; epos = mend
                             name_off = 0; name_len = 0
                             while mpos < mend:
-                                if not _read_varint(data, mend, &mpos, &stag):
-                                    err = 1; break
-                                sf = <uint32_t>(stag >> 3)
-                                sw = <uint32_t>(stag & 7)
-                                if sf == 0:
+                                if not _read_tag(data, mend, &mpos, &sf, &sw):
                                     err = 1; break
                                 if sf == 2 and sw == 2:
                                     if not _read_varint(data, mend, &mpos, &sv) or sv > <uint64_t>(mend - mpos):
@@ -1966,10 +1898,8 @@ def parse_xplane(const unsigned char[::1] payload):
                     lpos = ls.start
                     lend = ls.end
                     while lpos < lend:
-                        if not _read_varint(data, lend, &lpos, &tag):
+                        if not _read_tag(data, lend, &lpos, &field_num, &wire):
                             err = 1; break
-                        field_num = <uint32_t>(tag >> 3)
-                        wire = <uint32_t>(tag & 7)
                         if field_num == 4 and wire == 2:  # XEvent
                             if not _read_varint(data, lend, &lpos, &v) or v > <uint64_t>(lend - lpos):
                                 err = 1; break
@@ -1984,11 +1914,7 @@ def parse_xplane(const unsigned char[::1] payload):
                             # First scan XEvent fields for metadata_id/offset/dur/occ
                             spos = epos
                             while spos < eend:
-                                if not _read_varint(data, eend, &spos, &etag):
-                                    err = 1; break
-                                ef = <uint32_t>(etag >> 3)
-                                ew = <uint32_t>(etag & 7)
-                                if ef == 0:
+                                if not _read_tag(data, eend, &spos, &ef, &ew):
                                     err = 1; break
                                 if ef == 1 and ew == 0:
                                     if not _read_varint(data, eend, &spos, &ev_len):
@@ -2022,10 +1948,8 @@ def parse_xplane(const unsigned char[::1] payload):
                             if em_hit != NULL and em_hit.has_stats:
                                 mpos = em_hit.msg_start; mend = em_hit.msg_end
                                 while mpos < mend:
-                                    if not _read_varint(data, mend, &mpos, &stag):
+                                    if not _read_tag(data, mend, &mpos, &sf, &sw):
                                         err = 1; break
-                                    sf = <uint32_t>(stag >> 3)
-                                    sw = <uint32_t>(stag & 7)
                                     if sf == 5 and sw == 2:
                                         if not _read_varint(data, mend, &mpos, &sv) or sv > <uint64_t>(mend - mpos):
                                             err = 1; break
@@ -2044,10 +1968,8 @@ def parse_xplane(const unsigned char[::1] payload):
                             # Apply XEvent's own stats (field 4).
                             spos = epos
                             while spos < eend:
-                                if not _read_varint(data, eend, &spos, &etag):
+                                if not _read_tag(data, eend, &spos, &ef, &ew):
                                     err = 1; break
-                                ef = <uint32_t>(etag >> 3)
-                                ew = <uint32_t>(etag & 7)
                                 if ef == 4 and ew == 2:
                                     if not _read_varint(data, eend, &spos, &ev_len) or ev_len > <uint64_t>(eend - spos):
                                         err = 1; break

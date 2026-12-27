@@ -12,6 +12,7 @@ cimport numpy as cnp
 
 cnp.import_array()
 
+cdef uint64_t _TAG_MAX = 0xFFFFFFFFULL
 cdef uint64_t _U32_MAX = 0xFFFFFFFFULL
 cdef uint64_t _I32_MAX = 0x7FFFFFFFULL
 cdef uint64_t _I32_MIN_MAG = 0x80000000ULL
@@ -164,6 +165,22 @@ cdef inline bint _read_varint(
     return False
 
 
+cdef inline bint _read_tag(
+    const unsigned char* data,
+    size_t end,
+    size_t* pos,
+    uint32_t* field_num,
+    uint32_t* wire,
+) noexcept nogil:
+    """Reads a field tag; fails on field 0 and on tags wider than 32 bits."""
+    cdef uint64_t tag = 0
+    if not _read_varint(data, end, pos, &tag) or not 8 <= tag <= _TAG_MAX:
+        return False
+    field_num[0] = <uint32_t>(tag >> 3)
+    wire[0] = <uint32_t>(tag & 7)
+    return True
+
+
 cdef inline uint32_t _read_le32(const unsigned char* p) noexcept nogil:
     return (
         <uint32_t>p[0]
@@ -216,14 +233,9 @@ cdef bint _validate_message(
     const unsigned char* data, size_t start, size_t end
 ) noexcept nogil:
     cdef size_t pos = start
-    cdef uint64_t tag = 0
     cdef uint32_t field_num, wire
     while pos < end:
-        if not _read_varint(data, end, &pos, &tag):
-            return False
-        field_num = <uint32_t>(tag >> 3)
-        wire = <uint32_t>(tag & 7)
-        if field_num == 0:
+        if not _read_tag(data, end, &pos, &field_num, &wire):
             return False
         if not _skip_field(data, end, &pos, wire):
             return False
@@ -418,7 +430,7 @@ cdef bint _parse_attr(
     _NodeAttrs* out,
 ) noexcept nogil:
     cdef size_t pos = start
-    cdef uint64_t tag = 0, v = 0
+    cdef uint64_t v = 0
     cdef uint32_t field_num, wire, u32
     cdef int32_t i32
     cdef int64_t i64
@@ -435,11 +447,7 @@ cdef bint _parse_attr(
     cdef size_t str_len = 0
 
     while pos < end:
-        if not _read_varint(data, end, &pos, &tag):
-            return False
-        field_num = <uint32_t>(tag >> 3)
-        wire = <uint32_t>(tag & 7)
-        if field_num == 0:
+        if not _read_tag(data, end, &pos, &field_num, &wire):
             return False
         if field_num == 1 and wire == 2:
             if not _read_varint(data, end, &pos, &v) or v > <uint64_t>(end - pos):
@@ -605,15 +613,11 @@ cdef bint _parse_single_u64_field(
     uint64_t* out_val,
 ) noexcept nogil:
     cdef size_t pos = start
-    cdef uint64_t tag = 0, v = 0
+    cdef uint64_t v = 0
     cdef uint32_t field_num, wire
     out_val[0] = 0
     while pos < end:
-        if not _read_varint(data, end, &pos, &tag):
-            return False
-        field_num = <uint32_t>(tag >> 3)
-        wire = <uint32_t>(tag & 7)
-        if field_num == 0:
+        if not _read_tag(data, end, &pos, &field_num, &wire):
             return False
         if field_num == want_field and wire == 0:
             if not _read_varint(data, end, &pos, &v):
@@ -629,15 +633,11 @@ cdef bint _parse_storage(
     const unsigned char* data, size_t start, size_t end, uint64_t* bytes_out
 ) noexcept nogil:
     cdef size_t pos = start
-    cdef uint64_t tag = 0, v = 0, sub_val = 0
+    cdef uint64_t v = 0, sub_val = 0
     cdef uint32_t field_num, wire
     bytes_out[0] = 0
     while pos < end:
-        if not _read_varint(data, end, &pos, &tag):
-            return False
-        field_num = <uint32_t>(tag >> 3)
-        wire = <uint32_t>(tag & 7)
-        if field_num == 0:
+        if not _read_tag(data, end, &pos, &field_num, &wire):
             return False
         if field_num == 10 and wire == 2:  # FsOp: size_bytes = field 5
             if not _read_varint(data, end, &pos, &v) or v > <uint64_t>(end - pos):
@@ -881,7 +881,7 @@ def parse_file(
 
     cdef int err = _CERR_NONE
     cdef size_t pos = 0, msg_end, npos, sub_end, i, idx
-    cdef uint64_t msg_len = 0, tag = 0, v = 0
+    cdef uint64_t msg_len = 0, v = 0
     cdef uint32_t field_num, wire
     cdef uint64_t node_id, dur_us, storage_b, size_b
     cdef int64_t node_type
@@ -925,12 +925,7 @@ def parse_file(
                 memset(&attrs, 0, sizeof(_NodeAttrs))
 
                 while npos < msg_end:
-                    if not _read_varint(raw, msg_end, &npos, &tag):
-                        err = _CERR_NODE
-                        break
-                    field_num = <uint32_t>(tag >> 3)
-                    wire = <uint32_t>(tag & 7)
-                    if field_num == 0:
+                    if not _read_tag(raw, msg_end, &npos, &field_num, &wire):
                         err = _CERR_NODE
                         break
                     if field_num == 1 and wire == 0:  # id

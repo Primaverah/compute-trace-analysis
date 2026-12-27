@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Rows with the same value came out in a different order on each run, so two JSON reports of the same traces could differ. In one TensorRT comparison 59 of the 187 rows of `by_layer` could move. The hotspot tables of the `cpu` aspect and the `roofline_<label>` tables changed order as well. Rows with equal values are now sorted by name, `roofline_<label>` by kernel time and the `matrix_<label>` tables of `traffic_matrix` by rank (#146).
+
 - The warning that a trace has no step markers only appeared the first time the trace was read. Once its tables were in the cache, nothing said that the steps were guessed or that the whole trace counted as one step. The JAX warning about HLO modules that cannot be read was lost the same way. Warnings are now saved with the cached tables and repeated on every run. The nsys adapter's version is now 2.12 and the jax adapter's 2.6, so their traces are ingested again once (#145).
 
 - CPU hotspot tables overstated functions and modules that appeared in only some trials. Their time and counts now include zero for trials that recorded the metric without that function or module (#51).

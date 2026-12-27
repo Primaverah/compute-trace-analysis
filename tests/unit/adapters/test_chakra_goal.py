@@ -137,6 +137,10 @@ def test_goal_text_and_mmap_bin_exact_parity_and_algo_diff(
     # 4 * 3 = 12.
     assert traffic["active_rank_links"]["baseline"] == pytest.approx(4.0)
     assert traffic["active_rank_links"]["candidate"] == pytest.approx(12.0)
+    matrix = diff.aspect("traffic_matrix").details["matrix_direct"]
+    assert matrix.select("src_rank", "dst_rank").rows() == [
+        (src, dst) for src in range(4) for dst in range(4) if src != dst
+    ]
 
 
 def test_chakra_to_goal_equivalence_and_cli(tmp_path: pathlib.Path) -> None:

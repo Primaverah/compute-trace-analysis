@@ -102,6 +102,7 @@ class TrafficMatrixAspect(plugins.Aspect):
                         pl.col("volume_mb").mean(),
                         pl.col("message_count").mean().round(0).cast(pl.Int64),
                     )
+                    .sort("src_rank", "dst_rank")
                 )
             else:
                 link_totals.append(

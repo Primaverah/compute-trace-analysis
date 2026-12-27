@@ -480,6 +480,28 @@ def test_compare_entity_tables_speedup_follows_the_direction(
     assert diff["speedup"].to_list() == [speedup]
 
 
+@pytest.mark.parametrize("group_count", [1, 2, 3])
+def test_compare_entity_tables_sorts_ties_by_key(group_count: int) -> None:
+    names = [f"layer_{i:03d}" for i in range(200)]
+    durations = [5.0 if i == 150 else 1.0 for i in range(200)]
+    table = pl.DataFrame({"name": names, "duration_ms": durations})
+    diff = stats.compare_entity_tables(
+        ["a", "b", "c"][:group_count],
+        [
+            table.sample(fraction=1.0, shuffle=True, seed=seed).with_columns(
+                pl.col("duration_ms") * (seed + 1)
+            )
+            for seed in range(group_count)
+        ],
+        key_column="name",
+        value_column="duration_ms",
+    )
+    assert diff["name"].to_list() == [
+        "layer_150",
+        *(name for name in names if name != "layer_150"),
+    ]
+
+
 def test_three_group_comparison_fails_gates_per_candidate(
     tmp_path: pathlib.Path,
 ) -> None:

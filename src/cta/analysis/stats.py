@@ -409,7 +409,7 @@ def compare_entity_tables(
             for label in group_labels
             if f"{label}_count" in merged.columns
         )
-    merged = merged.with_columns(fill_nulls)
+    merged = merged.with_columns(fill_nulls).sort(key_column)
 
     if len(group_labels) == 2:
         baseline = pl.col(group_labels[0])
@@ -439,4 +439,4 @@ def compare_entity_tables(
         order = values
     else:
         order = pl.col(group_labels[0])
-    return merged.sort(order, key_column, descending=[True, False])
+    return merged.sort(order, descending=True, maintain_order=True)

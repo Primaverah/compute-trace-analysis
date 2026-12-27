@@ -502,6 +502,27 @@ def test_compare_entity_tables_sorts_ties_by_key(group_count: int) -> None:
     ]
 
 
+def test_compare_entity_tables_share_ignores_the_row_order() -> None:
+    table = pl.DataFrame(
+        {
+            "name": [f"f{i:03d}" for i in range(200)],
+            "ms": [0.1 * i for i in range(200)],
+        }
+    )
+    shares = {
+        tuple(
+            stats.compare_entity_tables(
+                ["a"],
+                [table.sample(fraction=1.0, shuffle=True, seed=seed)],
+                key_column="name",
+                value_column="ms",
+            )["share_pct"]
+        )
+        for seed in range(5)
+    }
+    assert len(shares) == 1
+
+
 def test_three_group_comparison_fails_gates_per_candidate(
     tmp_path: pathlib.Path,
 ) -> None:

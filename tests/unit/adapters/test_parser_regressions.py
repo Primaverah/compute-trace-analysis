@@ -75,6 +75,23 @@ def test_data_outside_the_trace_object_is_refused(
         _kineto(template.replace("EV", json.dumps(EVENT)), tmp_path, chunk)
 
 
+@pytest.mark.parametrize("chunk", [64, 1 << 20])
+@pytest.mark.parametrize(
+    "template",
+    [
+        "[EV,EV}",
+        '{"traceEvents":[EV}]',
+        '{"other":[1,2},"traceEvents":[]}',
+        '{"traceEvents":[]]',
+    ],
+)
+def test_mismatched_brackets_are_refused(
+    tmp_path: pathlib.Path, template: str, chunk: int
+) -> None:
+    with pytest.raises(ValueError, match="unbalanced brackets"):
+        _kineto(template.replace("EV", json.dumps(EVENT)), tmp_path, chunk)
+
+
 @pytest.mark.parametrize("chunk", [64, 200, 1 << 20])
 def test_a_good_trace_is_read_alike_at_every_chunk_size(
     tmp_path: pathlib.Path, chunk: int

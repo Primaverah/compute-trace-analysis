@@ -5,6 +5,7 @@ Registers the ``json`` and ``csv`` export formats.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as datetime_module
 import json
 import math
@@ -44,7 +45,8 @@ def report_to_dict(report: models.Report) -> dict[str, Any]:
     """Returns a JSON-serialisable view of a report.
 
     ``aspects`` keeps the legacy summary-only shape; ``details`` and
-    ``scalars`` hold the rest, for the aspects that have any.
+    ``scalars`` hold the rest, for the aspects that have any. ``violations``
+    has the messages of the failed gates and ``gate_violations`` every field.
 
     Args:
         report: The report to convert.
@@ -65,6 +67,9 @@ def report_to_dict(report: models.Report) -> dict[str, Any]:
         "groups": [group.label for group in report.groups],
         "diagnoses": [shift.summary for shift in report.diagnoses],
         "violations": [violation.message for violation in report.violations],
+        "gate_violations": [
+            dataclasses.asdict(violation) for violation in report.violations
+        ],
         "aspects": {
             name: result.summary.to_dicts()
             for name, result in report.aspects.items()

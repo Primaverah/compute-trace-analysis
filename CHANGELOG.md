@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A failed gate said how much slower a run got, but not what that costs. With `--cost-per-gpu-hour`, `--gpus` and `--hours-per-month`, or `cost` under `config` in a manifest, `cta compare` now prints a monthly estimate below each failed gate on `mean_step_ms` or `throughput_per_s`, with the steps, skipped warm-up steps and runs it is based on. Other metrics get no amount, and neither does a change between two groups of several runs that is not significant. A plugin aspect names the metrics that can have a cost with `run_time_metrics` in `register_aspect`. With or without these options, the JSON report now has every field of each failed gate in `gate_violations`, and the runs, steps and skipped warm-up steps of each group in `scalars.latency` (#59).
+
 - CPU hotspot tables overstated functions and modules that appeared in only some trials. Their time and counts now include zero for trials that recorded the metric without that function or module (#51).
 
 - Collectives in JAX traces had 0 bytes and no group, so they had no bandwidth, and a collective over part of the devices was treated as one over all of them. An allreduce between 2 of 8 devices got the bus-bandwidth factor of 8 (1.75 instead of 1), and wait skew compared calls of different groups. The size, data type, group and group size now come from the compiled programs in the `.xplane.pb` file, which must be next to the `.trace.json.gz` file, where JAX writes it. Without it they stay empty (#82).

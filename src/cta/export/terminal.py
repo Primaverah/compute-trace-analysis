@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from rich import console as rich_console
+from rich import padding
 from rich import panel
 from rich import table
 from rich import text
@@ -56,7 +57,7 @@ def render_terminal_report(
     Prints a title panel, one line per bottleneck diagnosis (yellow when
     the regime shifted), one table per aspect with a non-empty summary
     (without CI, Mann-Whitney, Cohen's d and direction columns) and the gate
-    violations in red.
+    violations in red, each with its cost message below it.
 
     Args:
         report: The report to print.
@@ -116,3 +117,7 @@ def render_terminal_report(
 
     for violation in report.violations:
         console.print(text.Text(f"✗ {violation.message}", style="bold red"))
+        if violation.cost_message is not None:
+            console.print(
+                padding.Padding.indent(text.Text(violation.cost_message), 2)
+            )

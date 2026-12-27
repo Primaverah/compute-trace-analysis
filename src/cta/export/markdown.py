@@ -56,6 +56,10 @@ def export_markdown(
                 f"- **{violation.metric}** ({violation.aspect}): "
                 f"{violation.message}"
             )
+            if violation.cost_message is not None:
+                # GitHub reads text between two dollar signs as a formula.
+                cost_text = violation.cost_message.replace("$", r"\$")
+                lines.append(f"  - {cost_text}")
         lines.append("")
 
     for aspect in report.aspects.values():

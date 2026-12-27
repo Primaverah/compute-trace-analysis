@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import math
 import pathlib
+from typing import Any
 
+import numpy as np
 import orjson
 import polars as pl
 
@@ -61,3 +63,50 @@ def test_nonfinite_details_and_scalars_leave_the_report_intact() -> None:
         "valid": -2.5,
     }
     assert math.isnan(scalars["base"]["missing"])
+
+
+def test_failed_gates_are_exported_as_messages_and_with_every_field() -> None:
+    numbers: dict[str, Any] = {
+        "cost_per_gpu_hour": np.float32(2.5),
+        "gpus": np.int64(64),
+        "hours_per_month": np.int64(720),
+    }
+    violation = models.GateViolation(
+        metric="mean_step_ms",
+        aspect="latency",
+        observed_pct=8.0,
+        threshold_pct=5.0,
+        message="Gate failed",
+        candidate="slow",
+        lower_is_better=True,
+        cost=models.CostEstimate(9_216.0, 8.0, models.CostInputs(**numbers)),
+        cost_message="Estimated cost",
+    )
+    report = models.Report(
+        mode="pair", groups=(), aspects={}, violations=[violation]
+    )
+    exported = orjson.loads(serialize.report_to_json(report))
+    assert exported["violations"] == ["Gate failed"]
+    assert exported["gate_violations"] == [
+        {
+            "metric": "mean_step_ms",
+            "aspect": "latency",
+            "observed_pct": 8.0,
+            "threshold_pct": 5.0,
+            "message": "Gate failed",
+            "candidate": "slow",
+            "lower_is_better": True,
+            "p_value": None,
+            "cost": {
+                "monthly_cost": 9_216.0,
+                "extra_time_pct": 8.0,
+                "inputs": {
+                    "cost_per_gpu_hour": 2.5,
+                    "gpus": 64,
+                    "hours_per_month": 720.0,
+                    "currency": "$",
+                },
+            },
+            "cost_message": "Estimated cost",
+        }
+    ]

@@ -35,6 +35,28 @@ cta plot path/to/trace --kind breakdown --format svg   # render static Matplotli
 
 A gate's number is how much worse a metric may get, and its sign is ignored. "Worse" follows the metric: `throughput_per_s:10%` fails when throughput drops by more than 10%, and `mean_step_ms:10%` when steps get more than 10% slower. With several candidates, each one is checked against the baseline. A percent change can't be measured when a group has no values for the metric, or when the baseline is 0 and the candidate isn't; a gate on such a metric is an error, and `--allow-missing-gates` skips it.
 
+`cta compare` can also estimate what a failed gate costs per month. CTA doesn't look up prices, so you give it yours:
+
+```bash
+cta compare a.json b.json --gate "mean_step_ms:5%" --warmup-steps 1 \
+    --cost-per-gpu-hour 2.50 --gpus 64 --hours-per-month 720
+```
+
+```
+✗ Gate failed on 'mean_step_ms' (latency, b): regressed by 8.00%, more than the allowed 5.00%
+  Estimated cost: +$9,216/month if the same work is still done (+8.00% run time × 64 GPUs × 720 h × $2.50; 10 steps, 1 warm-up step skipped, 1 run each)
+```
+
+The hours are per GPU, so 720 is a whole 30-day month. `--currency EUR` changes the label and converts nothing. The estimate is in the terminal, Markdown and JSON reports. A manifest takes the same names under `config`, as in `cost: {cost_per_gpu_hour: 2.50, gpus: 64, hours_per_month: 720}`, and options on the command line replace or complete them. In Python, pass `cost=cta.CostInputs(cost_per_gpu_hour=2.50, gpus=64, hours_per_month=720)` to `cta.compare`.
+
+Before you rely on the amount:
+
+- It is only as good as the steps it was measured on. Start-up time counts as run time unless `--warmup-steps` skips it, and in a short capture it can be most of the amount. The number of steps is the average per run and rank. A run with no more steps than `--warmup-steps` has none skipped, and the line shows that.
+- It assumes that a step does the same work in every run. With a larger batch, steps take longer and look like a slowdown.
+- It covers the whole regression, including the part the gate allows.
+- Only `mean_step_ms` and `throughput_per_s` get an amount, because the other metrics don't follow the time of the whole run. Throughput also counts the time between steps, so gate it to catch stalls there. Both measure the same slowdown, so don't add their amounts.
+- If two groups with at least two runs each are compared and the change is not significant, there is no amount, but the gate still fails. With a single run on either side, or with three or more groups, nothing checks whether the change is noise.
+
 With several GPUs, profile the launcher with nsys, or give each rank its own bundle and analyze the folder that holds them:
 
 ```bash
@@ -84,6 +106,7 @@ compute-trace-analysis/
     plugins.py              the adapter and aspect registries and interfaces
     table_schemas.py        the tables several adapters write and many readers use
     gating.py, diagnosis.py regression gates and bottleneck regimes
+    cost.py                 monthly cost of a failed gate
     ingest/                 trace discovery, manifests and the Parquet cache
     profiling/              wrapper profilers (nsys, ncu, tensorrt, jtop, kineto, jax, chakra, cprofile, perf) and TraceRecorder
     adapters/<format>/      one package per trace format (cta, Chakra, GOAL, Kineto, nsys, ncu, JAX, trtexec, jtop)

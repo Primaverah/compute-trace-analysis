@@ -68,3 +68,27 @@ def test_report_preserves_bracketed_text_and_intentional_styles() -> None:
     assert "ForeignNode[/model/conv]" in output
     assert re.search(r"\x1b\[31m *\+20\.00%\x1b\[0m", output)
     assert "\x1b[1;31m✗ Gate failed [/bold red]\x1b[0m" in output
+
+
+def test_cost_message_is_literal_and_indented_below_its_gate() -> None:
+    message = "Estimated cost: +[red]9,216/month " + "x " * 30 + "end"
+    report = models.Report(
+        mode="pair",
+        groups=(),
+        aspects={},
+        violations=[
+            models.GateViolation(
+                "a", "latency", 8.0, 5.0, "Gate a", cost_message=message
+            ),
+            models.GateViolation("b", "latency", 8.0, 5.0, "Gate b"),
+        ],
+    )
+    console = rich_console.Console(record=True, width=80)
+    terminal.render_terminal_report(report, console=console)
+
+    lines = [line.rstrip() for line in console.export_text().splitlines()]
+    start = lines.index("✗ Gate a")
+    assert lines[start + 1].startswith("  Estimated cost: +[red]9,216/month x")
+    assert lines[start + 2].startswith("  x")
+    assert lines[start + 2].endswith("end")
+    assert lines[start + 3 :] == ["✗ Gate b"]

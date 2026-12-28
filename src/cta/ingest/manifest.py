@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 
 from cta import cost
+from cta import gating
 from cta import models
 from cta.ingest import discovery
 
@@ -81,7 +82,8 @@ def load_manifest(
     ``groups`` names its traces with ``path`` (one trial) or ``trials``
     (several); relative paths and ``config.cache_dir`` are resolved
     against the manifest's directory. With several trials, trial ``i`` is
-    labelled ``<label>#<i>``.
+    labelled ``<label>#<i>``. Null config options use the same defaults as
+    omitted options. A gate threshold can include a trailing percent sign.
 
     Args:
         path: The manifest file.
@@ -97,8 +99,8 @@ def load_manifest(
         FileNotFoundError: A trial path does not exist or its glob matches
             no file.
         ValueError: The manifest has no top-level ``groups`` list, a group
-            has neither ``path`` nor ``trials``, or ``config.cost`` is
-            incomplete or invalid.
+            has neither ``path`` nor ``trials``, a gate threshold is invalid,
+            or ``config.cost`` is incomplete or invalid.
     """
     manifest_path = pathlib.Path(path).resolve()
     base_dir = manifest_path.parent
@@ -117,7 +119,7 @@ def load_manifest(
     for group_idx, entry in enumerate(manifest["groups"]):
         group_id = str(entry.get("id", f"group_{group_idx}"))
         label = str(entry.get("label", group_id))
-        tags = dict(entry.get("tags", {}))
+        tags = dict(entry["tags"]) if entry.get("tags") is not None else {}
         trial_specs = entry.get("trials") or (
             [entry["path"]] if "path" in entry else []
         )
@@ -140,14 +142,19 @@ def load_manifest(
             )
         )
 
-    config_section = manifest.get("config", {})
+    options = manifest.get("config")
+    config_section = {
+        key: value
+        for key, value in (options if options is not None else {}).items()
+        if value is not None
+    }
     aspects = (
         tuple(config_section["aspects"])
         if "aspects" in config_section
         else None
     )
     gates = {
-        str(metric): float(threshold)
+        str(metric): gating.parse_gate_threshold(str(metric), str(threshold))
         for metric, threshold in config_section.get("gates", {}).items()
     }
     cache_dir = base_dir / config_section.get("cache_dir", ".cta_cache")

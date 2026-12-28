@@ -7,6 +7,7 @@ loaded first.
 from __future__ import annotations
 
 from collections.abc import Iterable
+import dataclasses
 import glob
 import json
 import pathlib
@@ -310,17 +311,17 @@ def resolve_trial_group(
     """Builds a trial group from a group, a bundle, a path or several trials.
 
     Args:
-        source: A trial group (returned unchanged), a run bundle (one
-            trial), a path or glob for ``resolve_bundle`` (one trial), or an
-            iterable of paths and bundles (one trial each; paths are
-            resolved with ``resolve_bundle``).
+        source: A trial group, a run bundle (one trial), a path or glob
+            for ``resolve_bundle`` (one trial), or an iterable of paths and
+            bundles (one trial each).
         label: Group label. Defaults to the label of the (first) bundle.
         tags: Group tags. Defaults to the metadata of the (first) bundle. A
             path ``source`` also receives them as bundle metadata.
 
     Returns:
         The trial group. Its id is the bundle's run id for a single bundle
-        or path, and the group label for an iterable.
+        or path, and the group label for an iterable. An existing group
+        keeps its id and trials and is copied only for explicit overrides.
 
     Raises:
         FileNotFoundError: A path does not exist or a glob matches nothing.
@@ -328,7 +329,13 @@ def resolve_trial_group(
             trace file.
     """
     if isinstance(source, models.TrialGroup):
-        return source
+        if label is None and tags is None:
+            return source
+        return dataclasses.replace(
+            source,
+            label=source.label if label is None else label,
+            tags=dict(source.tags if tags is None else tags),
+        )
     if isinstance(source, (str, pathlib.Path)):
         source = resolve_bundle(source, label=label, metadata=tags)
     if isinstance(source, models.RunBundle):

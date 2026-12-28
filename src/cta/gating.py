@@ -50,20 +50,28 @@ def parse_gate_spec(spec: str | None) -> dict[str, float]:
                 "e.g. 'p99_latency_ms:+5%'"
             )
         metric, threshold_text = gate.split(":", 1)
-        try:
-            threshold = float(threshold_text.strip().rstrip("%"))
-        except ValueError:
-            raise ValueError(
-                f"Invalid gate '{gate}': '{threshold_text.strip()}' "
-                "is not a number"
-            ) from None
-        # Neither a NaN nor an infinite gate could ever fail.
-        if not math.isfinite(threshold):
-            raise ValueError(
-                f"Invalid gate '{gate}': the threshold must be finite"
-            )
-        gates[metric.strip()] = threshold
+        gates[metric.strip()] = parse_gate_threshold(metric, threshold_text)
     return gates
+
+
+def parse_gate_threshold(metric: str, text: str) -> float:
+    """Parses a CLI or manifest gate threshold, with an optional percent sign.
+
+    Raises:
+        ValueError: The threshold is not a finite number.
+    """
+    try:
+        threshold = float(text.strip().rstrip("%"))
+    except ValueError:
+        raise ValueError(
+            f"Invalid gate '{metric}:{text}': '{text.strip()}' is not a number"
+        ) from None
+    # Neither a NaN nor an infinite gate could ever fail.
+    if not math.isfinite(threshold):
+        raise ValueError(
+            f"Invalid gate '{metric}:{text}': the threshold must be finite"
+        )
+    return threshold
 
 
 def missing_gate_metrics(

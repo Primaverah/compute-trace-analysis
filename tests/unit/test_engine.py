@@ -21,6 +21,7 @@ from cta.analysis import alignment
 from cta.analysis import stats
 from cta.export import terminal
 from cta.ingest import cache
+from cta.ingest import discovery
 
 
 @cta.register_adapter("mock_trace", version="1.0")
@@ -242,6 +243,97 @@ def test_compare_keeps_ids_unique_when_one_looks_suffixed(
     report = cta.compare(*groups, cache_dir=tmp_path / ".cache")
     assert len({group.group_id for group in report.groups}) == 3
     assert [group.label for group in report.groups] == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        "config:",
+        "config: {aspects: null}",
+        "config: {gates: null}",
+        "config: {cache_dir: null}",
+        "config: {alpha: null, warmup_steps: null}",
+    ],
+)
+def test_null_manifest_options_use_defaults(
+    tmp_path: pathlib.Path, options: str
+) -> None:
+    _write_mock_run(tmp_path / "run", [100.0])
+    path = tmp_path / "sweep.yaml"
+    path.write_text(f"groups: [{{path: run}}]\n{options}\n")
+    _, config = cta.load_manifest(path)
+    assert config == cta.AnalysisConfig(cache_dir=tmp_path / ".cta_cache")
+
+
+def test_manifest_defaults_null_tags_and_keeps_empty_aspects(
+    tmp_path: pathlib.Path,
+) -> None:
+    _write_mock_run(tmp_path / "run", [100.0])
+    path = tmp_path / "sweep.yaml"
+    path.write_text("groups: [{path: run, tags: null}]\nconfig: {aspects: []}")
+    (group,), config = cta.load_manifest(path)
+    assert group.tags == {}
+    assert config.aspects == ()
+
+
+@pytest.mark.parametrize(
+    ("suffix", "text"),
+    [
+        (
+            "yaml",
+            "groups: [{path: base}, {path: slow}]\n"
+            "config: {gates: {latency_ms: '+5%'}}",
+        ),
+        (
+            "toml",
+            "groups = [{path = 'base'}, {path = 'slow'}]\n"
+            "[config.gates]\nlatency_ms = '+5%'",
+        ),
+    ],
+)
+def test_manifest_accepts_the_same_gate_thresholds_as_the_cli(
+    tmp_path: pathlib.Path, suffix: str, text: str
+) -> None:
+    _write_mock_run(tmp_path / "base", [100.0])
+    _write_mock_run(tmp_path / "slow", [125.0])
+    path = tmp_path / f"sweep.{suffix}"
+    path.write_text(text)
+    groups, config = cta.load_manifest(path)
+    assert config.gates == gating.parse_gate_spec("latency_ms:+5%")
+    (violation,) = cta.run_comparison(groups, config).violations
+    assert violation.threshold_pct == 5.0
+
+
+@pytest.mark.parametrize("value", [".nan", ".inf", "'bad%'"])
+def test_manifest_rejects_invalid_gate_thresholds(
+    tmp_path: pathlib.Path, value: str
+) -> None:
+    path = tmp_path / "sweep.yaml"
+    path.write_text(f"groups: []\nconfig: {{gates: {{latency_ms: {value}}}}}")
+    with pytest.raises(ValueError, match="latency_ms"):
+        cta.load_manifest(path)
+
+
+def test_trial_group_overrides_leave_the_input_unchanged(
+    tmp_path: pathlib.Path,
+) -> None:
+    _write_mock_run(tmp_path / "run", [100.0])
+    group = discovery.resolve_trial_group(tmp_path / "run", tags={"a": 1})
+    assert discovery.resolve_trial_group(group) is group
+    cleared = discovery.resolve_trial_group(group, tags={})
+    assert cleared.tags == {}
+    assert cleared.label == group.label
+    assert cleared.trials is group.trials
+    assert cleared.group_id == group.group_id
+    single = cta.analyze(group, label="single", cache_dir=tmp_path / "cache")
+    assert single.groups[0].label == "single"
+    report = cta.compare(
+        group, group, labels=["before", "after"], cache_dir=tmp_path / "cache"
+    )
+    assert [g.label for g in report.groups] == ["before", "after"]
+    assert all(g.tags == {"a": 1} for g in report.groups)
+    assert group.label == "run"
+    assert group.tags == {"a": 1}
 
 
 def test_manifest_with_duplicate_group_ids_is_rejected(

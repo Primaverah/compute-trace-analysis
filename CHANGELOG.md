@@ -2,7 +2,27 @@
 
 ## Unreleased
 
-- CTA now reports trace, export and plotting failures cleanly, validates report output formats before analysis, respects explicit plot cache overrides and returns shell-compatible exit codes for signalled profiler processes (#53).
+- The Kineto and JAX JSON readers could silently replace a `}` closing the events array with `]`. They now reject mismatched brackets in the trace structure. Kineto 2.13 and JAX 2.7 refresh cached tables so previously accepted traces are checked again (#29).
+
+- Rows with the same value came out in a different order on each run, so two JSON reports of the same traces could differ. In one TensorRT comparison 59 of the 187 rows of `by_layer` could move. The hotspot tables of the `cpu` aspect and the `roofline_<label>` tables changed order as well. The `share_pct` of a single run could differ in its last digits, because the total was added up in that changing order. Rows with equal values are now sorted by name, `roofline_<label>` by kernel time and the `matrix_<label>` tables of `traffic_matrix` by rank, and the total is added up in name order (#146).
+
+- The warning that a trace has no step markers only appeared the first time the trace was read. Once its tables were in the cache, nothing said that the steps were guessed or that the whole trace counted as one step. The JAX warning about HLO modules that cannot be read was lost the same way. Warnings are now saved with the cached tables and repeated on every run. The nsys adapter's version is now 2.12 and the jax adapter's 2.6, so their traces are ingested again once (#145).
+
+- A failed gate said how much slower a run got, but not what that costs. With `--cost-per-gpu-hour`, `--gpus` and `--hours-per-month`, or `cost` under `config` in a manifest, `cta compare` now prints a monthly estimate below each failed gate on `mean_step_ms` or `throughput_per_s`, with the steps, skipped warm-up steps and runs it is based on. Other metrics get no amount, and neither does a change between two groups of several runs that is not significant. A plugin aspect names the metrics that can have a cost with `run_time_metrics` in `register_aspect`. With or without these options, the JSON report now has every field of each failed gate in `gate_violations`, and the runs, steps and skipped warm-up steps of each group in `scalars.latency` (#59).
+
+- CPU hotspot tables overstated functions and modules that appeared in only some trials. Their time and counts now include zero for trials that recorded the metric without that function or module (#51).
+
+- Collectives in JAX traces had 0 bytes and no group, so they had no bandwidth, and a collective over part of the devices was treated as one over all of them. An allreduce between 2 of 8 devices got the bus-bandwidth factor of 8 (1.75 instead of 1), and wait skew compared calls of different groups. The size, data type, group and group size now come from the compiled programs in the `.xplane.pb` file, which must be next to the `.trace.json.gz` file, where JAX writes it. Without it they stay empty (#82).
+
+- Newer JAX versions name collectives after their functions, such as `ppermute.3` or `psum_invariant.28`. On the CPU backend these were counted as compute and missing from the `network` aspect. They are now found by their HLO opcode. The jax adapter's version is now 2.5, so traces are ingested again once (#82).
+
+- The JAX adapter counted the small host-to-device copies that XLA makes before an all-reduce as collectives, because they carry the name of its HLO op. In one two-GPU capture they were 96 of the 114 calls in `network_ops`, and their time was in the `comm` category. Copies and memory sets are now always `memcpy` (#81).
+
+- The `topk` plot cuts names to 32 characters, and kernels with the same first 32 were drawn on top of each other, so only the longest bar could be seen. In one Kineto capture the top 20 kernels took up 15 rows. Such names now get a number, as in `sm80_xmma_gemm_f32f32_f32f32_f32 #4`, and `(anonymous namespace)::` is left out of the labels (#139).
+
+- `cta plot` only rejected an unknown `--format` when it saved the figure, after reading and analysing the whole trace. It now checks the format first. It also accepted Matplotlib formats that the help does not list, such as `gif` and `eps`; only `pdf`, `svg` and `png` are accepted now (#136).
+
+- Missing traces and invalid export paths could print a traceback; the CLI now reports the path and exits with code 2. Unsupported report formats fail before analysis. Plotting a manifest now respects an explicit cache directory instead of ignoring it, and a profiler killed by a signal returns the shell-compatible exit code (#53).
 
 - `cta profile tensorrt` used to add `--separateProfileRun` even on TensorRT 11, where separate profiling is always enabled and the flag is deprecated. CTA now omits the flag only when the selected `trtexec` help marks it deprecated or lists `--exportProfile` without it. If the help probe fails or is inconclusive, the flag is retained to preserve timing exports on older versions and let the capture report startup errors normally (#124).
 

@@ -715,6 +715,18 @@ def test_trace_without_step_markers_is_all_step_zero(
         assert tables[name]["step"].unique().to_list() == [0]
 
 
+def test_missing_step_markers_warn_again_from_the_cache(
+    tmp_path: pathlib.Path,
+) -> None:
+    db_path = nsys_fixture.write_sqlite(tmp_path / "t.sqlite")
+    with contextlib.closing(sqlite3.connect(db_path)) as connection:
+        connection.execute("DELETE FROM NVTX_EVENTS")
+        connection.commit()
+    for _ in range(2):
+        with pytest.warns(RuntimeWarning, match="t.sqlite: no NVTX step"):
+            cta.analyze(db_path, cache_dir=tmp_path / "cache")
+
+
 def test_plots_place_kernels_of_a_trace_without_step_markers(
     tmp_path: pathlib.Path,
 ) -> None:

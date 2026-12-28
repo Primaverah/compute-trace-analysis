@@ -13,6 +13,18 @@ if TYPE_CHECKING:
     from cta import models
 
 
+COMMAND_ERRORS = (
+    ValueError,
+    FileNotFoundError,
+    FileExistsError,
+    IsADirectoryError,
+    NotADirectoryError,
+    PermissionError,
+    RuntimeError,
+    ImportError,
+)
+
+
 console = rich_console.Console()
 
 

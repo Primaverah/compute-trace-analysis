@@ -119,7 +119,7 @@ def analyze_command(
             label=label,
         )
         output.emit_report(report, output_format, out_dir, export)
-    except (ValueError, FileNotFoundError, RuntimeError, ImportError) as exc:
+    except output.COMMAND_ERRORS as exc:
         output.print_error(exc)
         raise typer.Exit(code=2) from exc
 

@@ -19,6 +19,8 @@ import cta
 from cta import gating
 from cta.cli import app as cli_app
 from tests._fixtures import chakra
+from tests._fixtures import kineto
+from tests._fixtures import trtexec
 
 cli_runner = testing.CliRunner()
 
@@ -383,7 +385,8 @@ def test_invalid_format_is_rejected_before_analysis(
         [command, *paths, "--format", "xml", "--cache-dir", str(cache)],
     )
     assert result.exit_code == 2
-    assert "Unknown --format" in result.output
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert "Unknown --format" in plain
 
 
 @pytest.mark.parametrize("command", ["analyze", "compare"])
@@ -474,3 +477,305 @@ def test_plot_runtime_failure_has_clean_error(
     )
     assert result.exit_code == 2, result.exception
     assert "Unable to read trace" in result.stderr
+
+
+@pytest.fixture(scope="module")
+def slower_runs(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
+    """Writes runs with steps of 2.4 ms, 8% more and 25% more.
+
+    Args:
+        tmp_path_factory: Pytest's factory for module-scoped temp dirs.
+
+    Returns:
+        A directory with ``base``, ``slow`` and ``slower`` timing files.
+    """
+    root = tmp_path_factory.mktemp("slower")
+    for name, compute_ms in (("base", 2.0), ("slow", 2.192), ("slower", 2.6)):
+        trtexec.write_timing(root / f"{name}.json", compute_ms=compute_ms)
+    return root
+
+
+_COST_ARGS = [
+    "--cost-per-gpu-hour=2.5",
+    "--gpus=64",
+    "--hours-per-month=720",
+]
+
+
+def _compare_slower(root: pathlib.Path, *args: str) -> tuple[int, str, str]:
+    """Runs ``cta compare`` on base and slow.
+
+    Returns:
+        The exit code, stdout, and stderr on one line without styles.
+    """
+    result = cli_runner.invoke(
+        cli_app.app,
+        [
+            "compare",
+            str(root / "base.json"),
+            str(root / "slow.json"),
+            f"--cache-dir={root / 'cache'}",
+            *args,
+        ],
+    )
+    stderr = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
+    return result.exit_code, result.stdout, " ".join(stderr.split())
+
+
+def test_failed_gates_carry_their_cost(slower_runs: pathlib.Path) -> None:
+    report = cta.compare(
+        *(slower_runs / f"{name}.json" for name in ("base", "slow", "slower")),
+        gates={"mean_step_ms": 5.0, "p99_step_ms": 20.0},
+        cache_dir=slower_runs / "cache",
+        cost=cta.CostInputs(
+            cost_per_gpu_hour=2.5, gpus=64, hours_per_month=720
+        ),
+    )
+    costs = [
+        (v.metric, v.candidate, v.cost and round(v.cost.monthly_cost))
+        for v in report.violations
+    ]
+    assert costs == [
+        ("mean_step_ms", "slow", 9_216),
+        ("mean_step_ms", "slower", 28_800),
+        ("p99_step_ms", "slower", None),
+    ]
+
+
+_YAML_MANIFEST = """
+groups:
+  - {{id: base, path: base.json}}
+  - {{id: slow, path: slow.json}}
+config:
+  gates: {{mean_step_ms: 5}}
+  cost: {cost}
+"""
+
+_TOML_MANIFEST = """
+groups = [{id = "base", path = "base.json"}, {id = "slow", path = "slow.json"}]
+[config.gates]
+mean_step_ms = 5
+[config.cost]
+cost_per_gpu_hour = 2.5
+gpus = 64
+hours_per_month = 720
+"""
+
+
+@pytest.mark.parametrize(
+    ("suffix", "text"),
+    [
+        (
+            "yaml",
+            _YAML_MANIFEST.format(
+                cost="{cost_per_gpu_hour: 2.50, gpus: 64, "
+                "hours_per_month: '720', currency: null}"
+            ),
+        ),
+        ("toml", _TOML_MANIFEST),
+    ],
+)
+def test_manifest_cost_reaches_the_failed_gate(
+    slower_runs: pathlib.Path, suffix: str, text: str
+) -> None:
+    manifest_path = slower_runs / f"cost.{suffix}"
+    manifest_path.write_text(text)
+    groups, config = cta.load_manifest(manifest_path)
+    (violation,) = cta.run_comparison(groups, config).violations
+    assert violation.cost is not None
+    assert violation.cost.monthly_cost == pytest.approx(9_216)
+
+
+def test_options_replace_and_complete_the_manifest_cost(
+    slower_runs: pathlib.Path,
+) -> None:
+    manifest_path = slower_runs / "partial.yaml"
+    manifest_path.write_text(
+        _YAML_MANIFEST.format(cost="{gpus: 64, hours_per_month: 720}")
+    )
+    _, config = cta.load_manifest(
+        manifest_path,
+        cost_options={"cost_per_gpu_hour": 2.5, "gpus": 8, "currency": None},
+    )
+    assert config.cost == cta.CostInputs(
+        cost_per_gpu_hour=2.5, gpus=8, hours_per_month=720
+    )
+
+    args = ["compare", f"--manifest={manifest_path}"]
+    alone = cli_runner.invoke(cli_app.app, args)
+    assert "missing: cost_per_gpu_hour" in " ".join(alone.stderr.split())
+    completed = cli_runner.invoke(
+        cli_app.app, [*args, "--cost-per-gpu-hour=2.5"]
+    )
+    assert (completed.exit_code, completed.stderr) == (2, "")
+    assert "Gate failed" in completed.stdout
+
+
+@pytest.mark.parametrize("value", ["2.5", "[]", "false"])
+def test_manifest_cost_must_be_a_mapping(
+    slower_runs: pathlib.Path, value: str
+) -> None:
+    manifest_path = slower_runs / "no_mapping.yaml"
+    manifest_path.write_text(_YAML_MANIFEST.format(cost=value))
+    with pytest.raises(ValueError, match="'cost' must be a mapping"):
+        cta.load_manifest(manifest_path)
+
+
+@pytest.mark.parametrize("cost", ["{gpus: 64}", "{gpus: many}", "2.5"])
+def test_plot_ignores_the_cost_of_a_manifest(
+    slower_runs: pathlib.Path, tmp_path: pathlib.Path, cost: str
+) -> None:
+    manifest_path = slower_runs / "plot.yaml"
+    manifest_path.write_text(_YAML_MANIFEST.format(cost=cost))
+    args = [f"--manifest={manifest_path}", "--kind=breakdown", "--format=svg"]
+    result = cli_runner.invoke(
+        cli_app.app, ["plot", *args, f"--out-dir={tmp_path}"]
+    )
+    assert result.exit_code == 0, result.output
+    assert list(tmp_path.glob("*.svg"))
+
+
+def test_incomplete_cost_options_are_an_error(
+    slower_runs: pathlib.Path,
+) -> None:
+    exit_code, stdout, stderr = _compare_slower(
+        slower_runs, "--gate=mean_step_ms:5%", "--cost-per-gpu-hour=2.5"
+    )
+    assert (exit_code, stdout) == (2, "")
+    assert "missing: gpus, hours_per_month" in stderr
+
+
+def test_reports_show_the_cost_of_a_failed_gate(
+    slower_runs: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    exit_code, stdout, stderr = _compare_slower(
+        slower_runs,
+        *_COST_ARGS,
+        "--gate=p99_step_ms:5%,mean_step_ms:5%",
+        f"--out-dir={tmp_path}",
+    )
+    assert (exit_code, stderr) == (2, "")
+    exported = json.loads((tmp_path / "report.json").read_text())
+    mean, p99 = exported["gate_violations"]
+    assert mean["cost"]["monthly_cost"] == pytest.approx(9_216)
+    assert mean["cost_message"].startswith("Estimated cost: +$9,216/month if")
+    assert mean["cost_message"].endswith(
+        "; 20 steps, no warm-up skipped, 1 run each)"
+    )
+    assert p99["cost"] is None
+    assert p99["cost_message"].startswith("No cost estimate: it needs a metric")
+
+    printed = " ".join(stdout.split())
+    markdown = (tmp_path / "report.md").read_text().replace("\\$", "$")
+    for violation in (mean, p99):
+        assert violation["cost_message"] in printed
+        assert f"\n  - {violation['cost_message']}\n" in markdown
+
+
+def test_noise_between_runs_fails_the_gate_without_an_amount(
+    tmp_path: pathlib.Path,
+) -> None:
+    for name, compute_ms in {
+        "a0": 2.0,
+        "a1": 3.0,
+        "b0": 2.1,
+        "b1": 3.4,
+    }.items():
+        trtexec.write_timing(tmp_path / f"{name}.json", compute_ms=compute_ms)
+    manifest_path = tmp_path / "noise.yaml"
+    manifest_path.write_text(
+        """
+groups:
+  - {id: a, trials: [a0.json, a1.json]}
+  - {id: b, trials: [b0.json, b1.json]}
+config: {gates: {mean_step_ms: 5}}
+"""
+    )
+    result = cli_runner.invoke(
+        cli_app.app, ["compare", f"--manifest={manifest_path}", *_COST_ARGS]
+    )
+    assert (result.exit_code, result.stderr) == (2, "")
+    printed = " ".join(result.stdout.split())
+    assert "Gate failed on 'mean_step_ms'" in printed
+    assert "No cost estimate: the change is not significant (p = 0." in printed
+    assert "/month" not in printed
+
+
+@pytest.mark.filterwarnings("ignore:--warmup-steps:RuntimeWarning")
+def test_cost_line_shows_a_warmup_that_was_not_skipped(
+    tmp_path: pathlib.Path,
+) -> None:
+    trtexec.write_timing(tmp_path / "base.json", queries=9)
+    trtexec.write_timing(tmp_path / "slow.json", queries=4, compute_ms=3.0)
+    exit_code, stdout, _ = _compare_slower(
+        tmp_path, *_COST_ARGS, "--gate=mean_step_ms:5%", "--warmup-steps=5"
+    )
+    assert exit_code == 2
+    printed = " ".join(stdout.split())
+    assert "; 4 steps, 5 vs 0 warm-up steps skipped, 1 run each)" in printed
+
+
+def test_cost_line_counts_only_runs_with_the_selected_ranks(
+    tmp_path: pathlib.Path,
+) -> None:
+    for group, scale in (("a", 1.0), ("b", 2.0)):
+        for rank in (0, 1):
+            path = kineto.write_trace(
+                tmp_path / f"{group}{rank}.json",
+                attn_us=400.0 * scale,
+                gemm_us=600.0 * scale,
+            )
+            trace = json.loads(path.read_text())
+            trace["distributedInfo"] = {"rank": rank, "world_size": 2}
+            path.write_text(json.dumps(trace))
+    manifest_path = tmp_path / "ranks.yaml"
+    manifest_path.write_text(
+        """
+groups:
+  - {id: a, trials: [a0.json, a1.json]}
+  - {id: b, trials: [b0.json, b1.json]}
+config: {gates: {mean_step_ms: 5}, ranks: [1]}
+"""
+    )
+    result = cli_runner.invoke(
+        cli_app.app, ["compare", f"--manifest={manifest_path}", *_COST_ARGS]
+    )
+    assert result.exit_code == 2, result.output
+    assert "skipped, 1 run each)" in " ".join(result.stdout.split())
+
+
+def test_cost_options_without_a_gate_warn(slower_runs: pathlib.Path) -> None:
+    exit_code, _, stderr = _compare_slower(slower_runs, *_COST_ARGS)
+    assert exit_code == 0
+    assert "no effect without a gate" in stderr
+
+
+def test_no_costs_are_shown_without_cost_options(
+    slower_runs: pathlib.Path,
+) -> None:
+    exit_code, stdout, stderr = _compare_slower(
+        slower_runs, "--gate=mean_step_ms:5%"
+    )
+    assert (exit_code, stderr) == (2, "")
+    assert "cost" not in stdout
+
+
+@pytest.mark.parametrize("command", ["analyze", "compare"])
+def test_existing_file_is_not_an_output_directory(
+    chakra_pair: ChakraPair, tmp_path: pathlib.Path, command: str
+) -> None:
+    baseline, candidate, cache = chakra_pair
+    paths = (
+        [str(baseline)]
+        if command == "analyze"
+        else [str(baseline), str(candidate)]
+    )
+    target = tmp_path / "existing-file"
+    target.touch()
+    result = cli_runner.invoke(
+        cli_app.app,
+        [command, *paths, "--cache-dir", str(cache), "-o", str(target)],
+    )
+    assert result.exit_code == 2, result.exception
+    assert "existing-file" in result.stderr
+    assert "Traceback" not in result.stderr

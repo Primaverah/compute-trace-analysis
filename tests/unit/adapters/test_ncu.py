@@ -212,6 +212,31 @@ def test_roofline_points_aggregate_sums_not_mean_of_ratios(
     )
 
 
+def test_roofline_points_are_sorted_by_time_then_name(
+    tmp_path: pathlib.Path,
+) -> None:
+    names = [
+        f"kernel_{chr(97 + i)}{chr(97 + j)}" for i in range(5) for j in range(9)
+    ]
+    csv_path = _write_ncu_csv(
+        tmp_path / "w.csv",
+        ["ID", "Kernel Name", "gpu__time_duration.sum"],
+        ["", "", "nsecond"],
+        *(
+            [str(i), name, "9000" if name == "kernel_cc" else "1000"]
+            for i, name in enumerate(reversed(names))
+        ),
+    )
+    report = cta.analyze(
+        csv_path, aspects=["roofline"], cache_dir=tmp_path / "c"
+    )
+    points = report.aspect("roofline").details["roofline_w"]
+    assert points["canonical_name"].to_list() == [
+        "kernel_cc",
+        *(name for name in names if name != "kernel_cc"),
+    ]
+
+
 @needs_real_fixtures
 def test_real_report_and_csv_paths_agree() -> None:
     pytest.importorskip("ncu_report")

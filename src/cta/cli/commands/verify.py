@@ -46,7 +46,7 @@ def verify_equivalence_command(
             rel_tol=rel_tol,
             cache_dir=cache_dir,
         )
-    except (ValueError, FileNotFoundError, RuntimeError, ImportError) as exc:
+    except output.COMMAND_ERRORS as exc:
         output.print_error(exc)
         raise typer.Exit(code=2) from exc
     checks_table = table.Table(title="Chakra-ET <-> GOAL Equivalence Check")

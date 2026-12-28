@@ -189,9 +189,17 @@ def plot_command(
         _print_kinds()
         return
 
+    extension = fmt.lstrip(".").lower()
+    if extension not in ("pdf", "svg", "png"):
+        raise typer.BadParameter(
+            f"Unknown --format '{fmt}' (expected 'pdf', 'svg' or 'png')."
+        )
+
     try:
         if manifest is not None:
-            groups, config = ingest_manifest.load_manifest(manifest)
+            groups, config = ingest_manifest.load_manifest(
+                manifest, read_cost=False
+            )
             if cache_dir is not None:
                 config.cache_dir = cache_dir
             report = engine.run_comparison(groups, config)
@@ -255,7 +263,6 @@ def plot_command(
                     "selected plot kind (see --list-kinds)"
                 )
 
-        extension = fmt.lstrip(".").lower()
         drawn_count = 0
         for kind_name in target_kinds:
             plot_kind = viz_registry.get_kind(kind_name)
@@ -286,7 +293,7 @@ def plot_command(
             )
         if not drawn_count:
             raise ValueError("no plot could be drawn for these traces")
-    except (ValueError, ImportError, FileNotFoundError, RuntimeError) as exc:
+    except output.COMMAND_ERRORS as exc:
         output.print_error(exc)
         raise typer.Exit(code=2) from exc
 

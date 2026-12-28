@@ -362,7 +362,7 @@ def compare_entity_tables(
     baseline / candidate, or candidate / baseline for a value where higher
     is better), sorted by absolute delta; with one group a ``share_pct`` of
     the total, sorted by value; with more groups it is sorted by the first
-    group's value. All sorts are descending.
+    group's value. All sorts are descending, and ties are sorted by key.
 
     Args:
         group_labels: Group labels; each names a value column.
@@ -409,7 +409,7 @@ def compare_entity_tables(
             for label in group_labels
             if f"{label}_count" in merged.columns
         )
-    merged = merged.with_columns(fill_nulls)
+    merged = merged.with_columns(fill_nulls).sort(key_column)
 
     if len(group_labels) == 2:
         baseline = pl.col(group_labels[0])
@@ -427,17 +427,16 @@ def compare_entity_tables(
             .then(numerator / denominator)
             .otherwise(1.0)
             .alias("speedup"),
-        ).sort(pl.col("delta").abs(), descending=True)
+        )
+        order = pl.col("delta").abs()
     elif len(group_labels) == 1:
         values = pl.col(group_labels[0])
         total = float(merged[group_labels[0]].sum())
         share_pct = (
             (values / total * 100.0) if abs(total) > _NEAR_ZERO else pl.lit(0.0)
         )
-        merged = merged.with_columns(share_pct.alias("share_pct")).sort(
-            group_labels[0], descending=True
-        )
+        merged = merged.with_columns(share_pct.alias("share_pct"))
+        order = values
     else:
-        merged = merged.sort(group_labels[0], descending=True)
-
-    return merged
+        order = pl.col(group_labels[0])
+    return merged.sort(order, descending=True, maintain_order=True)

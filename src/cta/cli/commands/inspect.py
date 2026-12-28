@@ -24,7 +24,7 @@ def inspect_command(
 
     try:
         info = api.inspect_trace(source, cache_dir=cache_dir)
-    except (ValueError, FileNotFoundError, RuntimeError, ImportError) as exc:
+    except output.COMMAND_ERRORS as exc:
         output.print_error(exc)
         raise typer.Exit(code=2) from exc
     output.console.print(pretty.Pretty(info))

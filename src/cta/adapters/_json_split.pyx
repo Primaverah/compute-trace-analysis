@@ -234,7 +234,7 @@ cdef class JsonSplitter:
         cdef const unsigned char* seg = base if self.in_events else NULL
         cdef list emitted = []
         cdef int err = _SERR_NONE
-        cdef unsigned char c
+        cdef unsigned char c, opener
         cdef bint capturing, was_capturing_info
         cdef size_t pending
         cdef bint emit_now = False
@@ -365,7 +365,11 @@ cdef class JsonSplitter:
                             elif self.stack.length == 1 and c == 123:
                                 self.expect_key = True
                     elif c == 125 or c == 93:  # '}' or ']'
-                        if self.stack.length == 0:
+                        opener = 123 if c == 125 else 91  # '{' or '['
+                        if (
+                            self.stack.length == 0
+                            or self.stack.data[self.stack.length - 1] != opener
+                        ):
                             err = _SERR_UNBALANCED
                             break
                         if self.in_events and self.stack.length == self.events_depth:
@@ -378,7 +382,7 @@ cdef class JsonSplitter:
                                     break
                             seg = NULL
                             self.in_events = False
-                            if not _bb_push(&self.buf, 93):  # ']'
+                            if not _bb_push(&self.buf, c):
                                 err = _SERR_OOM
                                 break
                             self.stack.length -= 1

@@ -4,6 +4,8 @@
 
 - A plugin registered before the first lookup could be replaced by the built-in it was meant to override. The override now takes effect, concurrent lookups wait for loading to finish and a failed import is retried on the next lookup (#42).
 
+- The Kineto and JAX JSON readers could silently replace a `}` closing the events array with `]`. They now reject mismatched brackets in the trace structure. Kineto 2.13 and JAX 2.7 refresh cached tables so previously accepted traces are checked again (#29).
+
 - Rows with the same value came out in a different order on each run, so two JSON reports of the same traces could differ. In one TensorRT comparison 59 of the 187 rows of `by_layer` could move. The hotspot tables of the `cpu` aspect and the `roofline_<label>` tables changed order as well. The `share_pct` of a single run could differ in its last digits, because the total was added up in that changing order. Rows with equal values are now sorted by name, `roofline_<label>` by kernel time and the `matrix_<label>` tables of `traffic_matrix` by rank, and the total is added up in name order (#146).
 
 - The warning that a trace has no step markers only appeared the first time the trace was read. Once its tables were in the cache, nothing said that the steps were guessed or that the whole trace counted as one step. The JAX warning about HLO modules that cannot be read was lost the same way. Warnings are now saved with the cached tables and repeated on every run. The nsys adapter's version is now 2.12 and the jax adapter's 2.6, so their traces are ingested again once (#145).

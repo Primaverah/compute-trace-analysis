@@ -2,7 +2,7 @@
 
 A :class:`Registry` holds the plugins of one kind under their names. It
 imports its built-in modules, and then every module of the ``cta.plugins``
-entry-point group, the first time it is used, so callers never load anything
+entry-point group, the first time it is read, so callers never load anything
 by hand. Built-in and third-party plugins register the same way, with the
 ``register_adapter`` and ``register_aspect`` class decorators (and
 ``cta.viz.registry.register_plot`` for plot kinds) run at import time.
@@ -15,8 +15,11 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 import difflib
 import importlib
 from importlib import metadata
+import inspect
+import itertools
 import pathlib
-import threading
+import sys
+import traceback
 from typing import Protocol, TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
@@ -29,33 +32,60 @@ TAdapter = TypeVar("TAdapter", bound=type)
 TAspect = TypeVar("TAspect", bound=type)
 TProfiler = TypeVar("TProfiler", bound=type)
 
-# An entry point can register plugins in several registries as it imports.
-_load_lock = threading.RLock()
-_entry_points_loading = False
 _entry_points_loaded = False
 
 
+def _is_importing(module_names: Iterable[str]) -> bool:
+    """Returns whether this thread is still importing one of the modules."""
+    modules = [sys.modules.get(name) for name in module_names]
+    # Compares the globals themselves: a doctest runs in a copy of them.
+    return any(
+        frame.f_code.co_name == "<module>"
+        and frame.f_globals is getattr(module, "__dict__", None)
+        for frame, _ in traceback.walk_stack(inspect.currentframe())
+        for module in modules
+    )
+
+
 def load_entry_points() -> None:
-    """Imports every ``cta.plugins`` entry point, once per process."""
-    global _entry_points_loaded, _entry_points_loading
-    with _load_lock:
-        if _entry_points_loaded or _entry_points_loading:
-            return
-        _entry_points_loading = True
-        try:
-            for entry_point in metadata.entry_points(group=ENTRY_POINT_GROUP):
-                entry_point.load()
-            _entry_points_loaded = True
-        finally:
-            _entry_points_loading = False
+    """Imports every ``cta.plugins`` entry point, once per process.
+
+    Does nothing when a plugin, or a package that contains it, reads a registry
+    while it is being imported. It then sees what is registered so far, as in a
+    circular import.
+    """
+    global _entry_points_loaded
+    if _entry_points_loaded:
+        return
+    entry_points = metadata.entry_points(group=ENTRY_POINT_GROUP)
+    # Includes the packages: "a", "a.b" and "a.b.c" for the module "a.b.c".
+    module_names = [
+        name
+        for entry_point in entry_points
+        for name in itertools.accumulate(
+            entry_point.module.split("."), "{}.{}".format
+        )
+    ]
+    if _is_importing(module_names):
+        return
+    # Waits for packages that another thread is importing. Importing a module
+    # inside one may not wait or may deadlock, depending on the Python version.
+    for name in module_names:
+        if name in sys.modules:
+            importlib.import_module(name)
+    for entry_point in entry_points:
+        entry_point.load()
+    _entry_points_loaded = True
 
 
 class Registry(Mapping[str, T]):
-    """Plugins of one kind, keyed by name, in registration order.
+    """Plugins of one kind, keyed by name, built-in ones first.
 
-    Reading the registry (lookup, iteration, ``len``) or registering into it
-    first loads the built-in modules and the entry points. Registering a name
-    again replaces the earlier plugin, so a plugin can override a built-in.
+    Reading the registry (lookup, iteration, ``len``) first loads the built-in
+    modules and the entry points. Registering only records the plugin, since it
+    happens while a module is being imported. A plugin replaces a built-in of
+    the same name and takes its position, whichever is imported first.
+    Otherwise, registering a name again replaces the earlier plugin.
 
     Attributes:
         kind: What the registry holds, for error messages (``"adapter"``).
@@ -70,50 +100,41 @@ class Registry(Mapping[str, T]):
                 imported, in the order their plugins should be listed.
         """
         self.kind = kind
-        self._builtins = collections.deque(builtins)
-        self._pending: list[tuple[str, T, tuple[str, ...]]] = []
-        self._items: dict[str, T] = {}
-        self._aliases: dict[str, str] = {}
-        self._loading = False
+        self._builtins = tuple(builtins)
+        self._loaded = False
+        # A ChainMap searches front to back, so plugins (0) come first, and
+        # lists back to front, so they keep the position of their built-in.
+        self._layers = {
+            module: layer
+            for layer, module in enumerate(reversed(self._builtins), start=1)
+        }
+        self._items: collections.ChainMap[str, T] = collections.ChainMap(
+            {}, *({} for _ in self._layers)
+        )
+        self._aliases: collections.ChainMap[str, str] = collections.ChainMap(
+            {}, *({} for _ in self._layers)
+        )
 
     def load(self) -> None:
-        """Imports the built-in modules, then the entry points, once."""
-        with _load_lock:
-            if self._loading:
-                return
-            if self._builtins:
-                self._loading = True
-                try:
-                    self._load_builtins()
-                finally:
-                    self._loading = False
-            load_entry_points()
+        """Imports the built-in modules, then the entry points, once.
 
-    def _load_builtins(self) -> None:
-        """Loads built-ins in order, preserving earlier overrides."""
-        while self._builtins:
-            before = self._items.copy()
-            before_aliases = self._aliases.copy()
-            try:
-                mod = importlib.import_module(self._builtins[0])
-            except BaseException:
-                # Earlier imports stay cached and won't register again.
-                self._items = before
-                self._aliases = before_aliases
-                raise
-            self._builtins.popleft()
-            if len(self._items) == len(before):
-                # Module was already imported (or mid-import); place its
-                # plugins in their canonical built-in position.
-                for name, item, _ in self._pending:
-                    if getattr(item, "__module__", None) == mod.__name__:
-                        self._items[name] = item
-        for name, item, aliases in self._pending:
-            self.register(name, item, aliases=aliases)
-        self._pending.clear()
+        No lock is held here: a thread that needs a module another thread is
+        importing waits for it in the import system, which also retries an
+        import that failed.
+        """
+        if not self._loaded:
+            for module_name in self._builtins:
+                importlib.import_module(module_name)
+            self._loaded = True
+        load_entry_points()
 
     def register(
-        self, name: str, item: T, *, aliases: Iterable[str] = ()
+        self,
+        name: str,
+        item: T,
+        *,
+        aliases: Iterable[str] = (),
+        module: str | None = None,
     ) -> None:
         """Adds a plugin under a name and optional aliases.
 
@@ -121,15 +142,15 @@ class Registry(Mapping[str, T]):
             name: Name of the plugin.
             item: The plugin.
             aliases: Other names that resolve to ``name``.
+            module: Module the plugin comes from, which decides whether it is
+                a built-in. Defaults to the ``__module__`` of ``item``.
         """
-        with _load_lock:
-            if self._builtins and not self._loading:
-                self._pending.append((name, item, tuple(aliases)))
-            else:
-                self._items[name] = item
-                for alias in aliases:
-                    self._aliases[alias] = name
-            self.load()
+        source = module or getattr(item, "__module__", "")
+        # Once loaded, registering a built-in again undoes an override.
+        layer = 0 if self._loaded else self._layers.get(source, 0)
+        self._items.maps[layer][name] = item
+        for alias in aliases:
+            self._aliases.maps[layer][alias] = name
 
     def resolve(self, name: str) -> str:
         """Returns the plugin name an alias stands for (or ``name`` itself).

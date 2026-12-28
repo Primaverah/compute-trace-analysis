@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- A YAML manifest could fail to load when optional settings or tags were null. They now use their defaults, and YAML and TOML gates accept percentages such as `"+5%"` just like `--gate`. Passing a trial group to `analyze` or `compare` now honors explicit labels without changing the original group (#52).
+- A misplaced gate could silently disable a regression check. Unknown keys under `config` now raise an error, even if their value is null. Manifest gates accept percentages such as `"+5%"` just like `--gate`. Both `cta compare` and `cta plot` now reject boolean thresholds such as `true`, which used to mean 1% (#52).
+
+- Null YAML options, group IDs, labels and tags now use their defaults. Passing a trial group to `analyze` or `compare` now honors explicit labels without changing the original group. In `resolve_trial_group`, an empty label or tag mapping clears that field for every source type (#52).
 
 - The Kineto and JAX JSON readers could silently replace a `}` closing the events array with `]`. They now reject mismatched brackets in the trace structure. Kineto 2.13 and JAX 2.7 refresh cached tables so previously accepted traces are checked again (#29).
 

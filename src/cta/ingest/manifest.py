@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import dataclasses
 import glob
 import pathlib
 import tomllib
@@ -99,8 +100,9 @@ def load_manifest(
         FileNotFoundError: A trial path does not exist or its glob matches
             no file.
         ValueError: The manifest has no top-level ``groups`` list, a group
-            has neither ``path`` nor ``trials``, a gate threshold is invalid,
-            or ``config.cost`` is incomplete or invalid.
+            has neither ``path`` nor ``trials``, a config key is unknown, a
+            gate threshold is invalid, or ``config.cost`` is incomplete or
+            invalid.
     """
     manifest_path = pathlib.Path(path).resolve()
     base_dir = manifest_path.parent
@@ -117,8 +119,12 @@ def load_manifest(
 
     groups: list[models.TrialGroup] = []
     for group_idx, entry in enumerate(manifest["groups"]):
-        group_id = str(entry.get("id", f"group_{group_idx}"))
-        label = str(entry.get("label", group_id))
+        group_id = (
+            f"group_{group_idx}"
+            if entry.get("id") is None
+            else str(entry["id"])
+        )
+        label = group_id if entry.get("label") is None else str(entry["label"])
         tags = dict(entry["tags"]) if entry.get("tags") is not None else {}
         trial_specs = entry.get("trials") or (
             [entry["path"]] if "path" in entry else []
@@ -143,10 +149,19 @@ def load_manifest(
         )
 
     options = manifest.get("config")
+    if options is None:
+        options = {}
+    if not isinstance(options, dict):
+        raise ValueError("Manifest 'config' must be a mapping")
+    names = [field.name for field in dataclasses.fields(models.AnalysisConfig)]
+    unknown = [str(key) for key in options if key not in names]
+    if unknown:
+        raise ValueError(
+            f"Unknown config option(s): {', '.join(unknown)}. "
+            f"Available: {', '.join(names)}"
+        )
     config_section = {
-        key: value
-        for key, value in (options if options is not None else {}).items()
-        if value is not None
+        key: value for key, value in options.items() if value is not None
     }
     aspects = (
         tuple(config_section["aspects"])

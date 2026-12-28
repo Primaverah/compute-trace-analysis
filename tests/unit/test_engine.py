@@ -265,6 +265,59 @@ def test_null_manifest_options_use_defaults(
     assert config == cta.AnalysisConfig(cache_dir=tmp_path / ".cta_cache")
 
 
+def test_manifest_rejects_a_gate_at_the_wrong_indent(
+    tmp_path: pathlib.Path,
+) -> None:
+    _write_mock_run(tmp_path / "base", [100.0])
+    _write_mock_run(tmp_path / "slow", [125.0])
+    path = tmp_path / "sweep.yaml"
+    path.write_text(
+        "groups: [{path: base}, {path: slow}]\n"
+        "config:\n"
+        "  gates:\n"
+        "  total_kernel_us: 5\n"
+    )
+    with pytest.raises(ValueError, match="total_kernel_us"):
+        cta.load_manifest(path)
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [("{gaets: null}", "gaets"), ("[gates]", "mapping")],
+)
+def test_manifest_validates_config_before_skipping_null_values(
+    tmp_path: pathlib.Path, options: str, message: str
+) -> None:
+    path = tmp_path / "sweep.yaml"
+    path.write_text(f"groups: []\nconfig: {options}")
+    with pytest.raises(ValueError, match=message):
+        cta.load_manifest(path)
+
+
+def test_manifest_defaults_null_group_ids_and_labels(
+    tmp_path: pathlib.Path,
+) -> None:
+    _write_mock_run(tmp_path / "run", [100.0])
+    path = tmp_path / "sweep.yaml"
+    path.write_text(
+        "groups:\n"
+        "  - {id: null, label: null, path: run}\n"
+        "  - {id: baseline, label: null, path: run}\n"
+        "  - {id: null, label: 'fast', path: run}\n"
+    )
+    groups, _ = cta.load_manifest(path)
+    assert [(g.group_id, g.label) for g in groups] == [
+        ("group_0", "group_0"),
+        ("baseline", "baseline"),
+        ("group_2", "fast"),
+    ]
+    assert [g.trials[0].label for g in groups] == [
+        "group_0",
+        "baseline",
+        "fast",
+    ]
+
+
 def test_manifest_defaults_null_tags_and_keeps_empty_aspects(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -304,7 +357,7 @@ def test_manifest_accepts_the_same_gate_thresholds_as_the_cli(
     assert violation.threshold_pct == 5.0
 
 
-@pytest.mark.parametrize("value", [".nan", ".inf", "'bad%'"])
+@pytest.mark.parametrize("value", [".nan", ".inf", "'bad%'", "true"])
 def test_manifest_rejects_invalid_gate_thresholds(
     tmp_path: pathlib.Path, value: str
 ) -> None:
@@ -312,6 +365,25 @@ def test_manifest_rejects_invalid_gate_thresholds(
     path.write_text(f"groups: []\nconfig: {{gates: {{latency_ms: {value}}}}}")
     with pytest.raises(ValueError, match="latency_ms"):
         cta.load_manifest(path)
+
+
+def test_empty_overrides_apply_to_every_trial_source(
+    tmp_path: pathlib.Path,
+) -> None:
+    path = tmp_path / "run"
+    _write_mock_run(path, [100.0])
+    (path / "bundle.yaml").write_text("precision: fp16\n")
+    bundle = discovery.resolve_bundle(path)
+    group = discovery.resolve_trial_group(bundle)
+    sources: tuple[discovery.TrialSource, ...] = (group, bundle, path, [bundle])
+    for source in sources:
+        default = discovery.resolve_trial_group(source)
+        assert default.label == "run"
+        assert default.tags == {"precision": "fp16"}
+        cleared = discovery.resolve_trial_group(source, label="", tags={})
+        assert cleared.label == ""
+        assert cleared.tags == {}
+        assert cleared.trials[0].metadata == {"precision": "fp16"}
 
 
 def test_trial_group_overrides_leave_the_input_unchanged(

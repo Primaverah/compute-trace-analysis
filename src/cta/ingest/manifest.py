@@ -157,14 +157,18 @@ def load_manifest(
         else None
     )
 
+    allow_missing_gates = config_section.get("allow_missing_gates", False)
+    if not isinstance(allow_missing_gates, bool):
+        raise ValueError(
+            "Manifest config.allow_missing_gates must be a boolean"
+        )
+
     config = models.AnalysisConfig(
         aspects=aspects,
         warmup_steps=int(config_section.get("warmup_steps", 0)),
         max_steps=_optional_int(config_section, "max_steps"),
         gates=gates,
-        allow_missing_gates=bool(
-            config_section.get("allow_missing_gates", False)
-        ),
+        allow_missing_gates=allow_missing_gates,
         collective_algorithm=str(
             config_section.get("collective_algorithm", "ring")
         ),

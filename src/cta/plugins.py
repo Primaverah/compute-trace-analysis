@@ -15,11 +15,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 import difflib
 import importlib
 from importlib import metadata
-import inspect
-import itertools
 import pathlib
-import sys
-import traceback
+import threading
 from typing import Protocol, TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
@@ -33,49 +30,22 @@ TAspect = TypeVar("TAspect", bound=type)
 TProfiler = TypeVar("TProfiler", bound=type)
 
 _entry_points_loaded = False
-
-
-def _is_importing(module_names: Iterable[str]) -> bool:
-    """Returns whether this thread is still importing one of the modules."""
-    modules = [sys.modules.get(name) for name in module_names]
-    # Compares the globals themselves: a doctest runs in a copy of them.
-    return any(
-        frame.f_code.co_name == "<module>"
-        and frame.f_globals is getattr(module, "__dict__", None)
-        for frame, _ in traceback.walk_stack(inspect.currentframe())
-        for module in modules
-    )
+_loading = threading.local()
 
 
 def load_entry_points() -> None:
-    """Imports every ``cta.plugins`` entry point, once per process.
-
-    Does nothing when a plugin, or a package that contains it, reads a registry
-    while it is being imported. It then sees what is registered so far, as in a
-    circular import.
-    """
+    """Imports every ``cta.plugins`` entry point, once per process."""
     global _entry_points_loaded
-    if _entry_points_loaded:
+    # A plugin that reads a registry during its import sees what is there.
+    if _entry_points_loaded or getattr(_loading, "active", False):
         return
-    entry_points = metadata.entry_points(group=ENTRY_POINT_GROUP)
-    # Includes the packages: "a", "a.b" and "a.b.c" for the module "a.b.c".
-    module_names = [
-        name
-        for entry_point in entry_points
-        for name in itertools.accumulate(
-            entry_point.module.split("."), "{}.{}".format
-        )
-    ]
-    if _is_importing(module_names):
-        return
-    # Waits for packages that another thread is importing. Importing a module
-    # inside one may not wait or may deadlock, depending on the Python version.
-    for name in module_names:
-        if name in sys.modules:
-            importlib.import_module(name)
-    for entry_point in entry_points:
-        entry_point.load()
-    _entry_points_loaded = True
+    _loading.active = True
+    try:
+        for entry_point in metadata.entry_points(group=ENTRY_POINT_GROUP):
+            entry_point.load()
+        _entry_points_loaded = True
+    finally:
+        _loading.active = False
 
 
 class Registry(Mapping[str, T]):
@@ -102,8 +72,7 @@ class Registry(Mapping[str, T]):
         self.kind = kind
         self._builtins = tuple(builtins)
         self._loaded = False
-        # A ChainMap searches front to back, so plugins (0) come first, and
-        # lists back to front, so they keep the position of their built-in.
+        # Plugins (0) are searched first but keep the place of their built-in.
         self._layers = {
             module: layer
             for layer, module in enumerate(reversed(self._builtins), start=1)

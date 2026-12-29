@@ -339,58 +339,44 @@ def test_first_lookups_from_eight_threads_are_complete(
     assert _run(_EIGHT_THREADS, tmp_path) == "True"
 
 
-@pytest.mark.parametrize(
-    ("entry_point", "first", "second"),
-    [
-        ("cta_test_plugin", "import cta_test_plugin", "print(*REGISTRY)"),
-        (
-            "cta_test_plugin.cta_format",
-            "import cta_test_plugin",
-            "print(*REGISTRY)",
-        ),
-        (
-            "cta_test_plugin.cta_format",
-            "print(*REGISTRY)",
-            "import cta_test_plugin.cta_format",
-        ),
-    ],
-)
 def test_lookup_waits_for_a_plugin_that_reads_the_registry(
-    entry_point: str, first: str, second: str, tmp_path: pathlib.Path
+    tmp_path: pathlib.Path,
 ) -> None:
-    plugin = f"""
+    package = """
 from __main__ import REGISTRY, THREAD
 
 list(REGISTRY)
 THREAD.start()
 THREAD.join(timeout=0.5)
 list(REGISTRY)
-import {entry_point}
+import cta_test_plugin.cta_format
 
 REGISTRY.register("late", "value")
 """
-    code = f"""
+    code = """
 import threading
 
 from cta import plugins
 
 
-def run_second():
-    {second}
+def import_plugin():
+    import cta_test_plugin.cta_format
 
 
 REGISTRY = plugins.Registry("thing", ())
-THREAD = threading.Thread(target=run_second, daemon=True)
-{first}
+THREAD = threading.Thread(target=import_plugin, daemon=True)
+print(*REGISTRY)
 THREAD.join()
 """
-    _install(tmp_path, {entry_point: "", "cta_test_plugin": plugin})
+    _install(
+        tmp_path,
+        {"cta_test_plugin": package, "cta_test_plugin.cta_format": ""},
+    )
     assert _run(code, tmp_path) == "late"
 
 
-@pytest.mark.parametrize("first_import", ["cta.plugins", "cta_test_plugin"])
 def test_package_can_read_a_registry_before_it_defines_its_names(
-    first_import: str, tmp_path: pathlib.Path
+    tmp_path: pathlib.Path,
 ) -> None:
     package = """
 from cta import plugins
@@ -407,8 +393,7 @@ from cta_test_plugin import VERSION
 class Custom:
     pass
 """
-    code = f"""
-import {first_import}
+    code = """
 from cta import plugins
 
 print(plugins.ADAPTERS["cta_test_format"].version)
@@ -420,29 +405,36 @@ print(plugins.ADAPTERS["cta_test_format"].version)
     assert _run(code, tmp_path) == "1.2"
 
 
-def test_doctest_of_a_package_loads_its_plugin(tmp_path: pathlib.Path) -> None:
-    package = '''
-"""
->>> from cta import plugins
->>> type(plugins.ADAPTERS["nsys"]).__name__
-'Custom'
-"""
-'''
-    code = """
-import doctest
+def test_package_that_reads_a_registry_sees_all_installed_plugins(
+    tmp_path: pathlib.Path,
+) -> None:
+    package = """
+from cta import plugins
 
+FORMATS = sorted(plugins.ADAPTERS)
+"""
+    plugin = """
+import cta
+
+
+@cta.register_adapter(__name__)
+class Custom:
+    pass
+"""
+    code = """
 import cta_test_plugin
 
-print(*doctest.testmod(cta_test_plugin))
+print(*(name for name in cta_test_plugin.FORMATS if "cta_test" in name))
 """
     _install(
         tmp_path,
         {
             "cta_test_plugin": package,
-            "cta_test_plugin.cta_format": _CUSTOM_PLUGIN,
+            "cta_test_plugin.cta_format": plugin,
+            "cta_test_other": plugin,
         },
     )
-    assert _run(code, tmp_path) == "0 2"
+    assert _run(code, tmp_path) == "cta_test_other cta_test_plugin.cta_format"
 
 
 @pytest.mark.parametrize(

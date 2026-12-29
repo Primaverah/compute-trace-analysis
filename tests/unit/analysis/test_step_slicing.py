@@ -75,12 +75,15 @@ def test_step_of_returns_the_innermost_open_step(
         assert found.tolist() == list(expected.values())
 
 
+@pytest.mark.filterwarnings("error::FutureWarning")
 def test_step_of_matches_a_linear_scan() -> None:
     rng = np.random.default_rng(24)
     for _ in range(50):
         starts = rng.choice(500, 20, replace=False)
         ends = starts + rng.integers(0, 200, 20)
-        steps = _steps(*zip(range(20), starts, ends, strict=True))
+        steps = _steps(
+            *zip(range(20), starts.tolist(), ends.tolist(), strict=True)
+        )
         times = np.arange(-5, 705, dtype=np.int64)
         expected = [
             max(

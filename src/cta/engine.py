@@ -167,11 +167,11 @@ def select_aspects(
     return selected
 
 
-def _check_distinct_ids(groups: Sequence[models.TrialGroup]) -> None:
-    """Raises ValueError if two groups share an id.
+def _check_distinct_groups(groups: Sequence[models.TrialGroup]) -> None:
+    """Raises ValueError if two groups share an id or a label.
 
     Tables are looked up by group id, so a shared id would give both groups
-    the tables of the last one.
+    the tables of the last one. Labels name columns in comparisons.
     """
     labels_by_id: dict[str, list[str]] = {}
     for group in groups:
@@ -183,6 +183,12 @@ def _check_distinct_ids(groups: Sequence[models.TrialGroup]) -> None:
     ]
     if shared:
         raise ValueError(f"Group ids must be unique: {'; '.join(shared)}")
+
+    seen: set[str] = set()
+    for group in groups:
+        if group.label in seen:
+            raise ValueError(f"Group labels must be unique: {group.label!r}")
+        seen.add(group.label)
 
 
 def _check_step_limits(config: models.AnalysisConfig) -> None:
@@ -202,21 +208,21 @@ def run_comparison(
     """Analyses one group or compares several groups.
 
     Args:
-        groups: The groups, baseline first. Their ids must be unique.
+        groups: The groups, baseline first. Their ids and labels must be unique.
         config: The analysis options; None uses the defaults.
 
     Returns:
         The report.
 
     Raises:
-        ValueError: There are no groups, two groups share an id, the groups
-            have no trace format or tables in common, a step option is out
-            of range, a requested aspect does not apply, or a gate metric is
-            not reported and ``allow_missing_gates`` is False.
+        ValueError: There are no groups, two groups share an id or label, the
+            groups have no trace format or tables in common, a step option
+            is out of range, a requested aspect does not apply, or a gate
+            metric is not reported and ``allow_missing_gates`` is False.
     """
     if not groups:
         raise ValueError("Analysis requires at least 1 trace group")
-    _check_distinct_ids(groups)
+    _check_distinct_groups(groups)
     config = config or models.AnalysisConfig()
     _check_step_limits(config)
     group_tuple = tuple(groups)

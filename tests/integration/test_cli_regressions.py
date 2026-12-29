@@ -55,6 +55,26 @@ def chakra_pair(tmp_path_factory: pytest.TempPathFactory) -> ChakraPair:
     return baseline_dir, candidate_dir, root / "cache"
 
 
+def test_manifest_rejects_duplicate_group_labels(
+    chakra_pair: ChakraPair, tmp_path: pathlib.Path
+) -> None:
+    baseline, candidate, cache_dir = chakra_pair
+    manifest = tmp_path / "sweep.yaml"
+    manifest.write_text(
+        "groups:\n"
+        f"  - {{id: a, label: shared, path: {json.dumps(str(baseline))}}}\n"
+        f"  - {{id: b, label: shared, path: {json.dumps(str(candidate))}}}\n"
+    )
+
+    result = cli_runner.invoke(
+        cli_app.app,
+        ["compare", "--manifest", str(manifest), "--cache-dir", str(cache_dir)],
+    )
+
+    assert result.exit_code == 2
+    assert "Group labels must be unique: 'shared'" in result.output
+
+
 def test_parse_gate_spec_rejects_non_numeric() -> None:
     with pytest.raises(ValueError, match="not a number"):
         gating.parse_gate_spec("p99:abc%")

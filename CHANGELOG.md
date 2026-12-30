@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Installing CTA needed a clone of the repository and a C compiler. It is now on PyPI: `pip install compute-trace-analysis`. There are wheels for Linux (x86_64 and aarch64) and for macOS on Apple silicon, for Python 3.12 and 3.13. Other systems compile it from the source package.
+
 - The package allowed dependency versions that CTA does not work with. With the oldest ones, `cta` stopped with an error before doing anything. It now needs Polars 1.22, Typer 0.16 and, for plots, Matplotlib 3.9 or newer.
 
 - With Polars 1.x, GOAL files could not be read, and neither could Nsight Systems exports whose MPI calls have no names. Both now work.

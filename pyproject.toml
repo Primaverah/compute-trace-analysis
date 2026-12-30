@@ -120,6 +120,13 @@ exclude = [
     "src/cta/**/*.html",
 ]
 
+[tool.cibuildwheel]
+build = ["cp312-*", "cp313-*"]
+skip = ["*-musllinux_*"]
+archs = ["auto64"]
+test-extras = ["dev"]
+test-command = "pytest -p no:cacheprovider {project}/tests"
+
 [tool.ruff]
 target-version = "py312"
 line-length = 80  # Google Python Style Guide

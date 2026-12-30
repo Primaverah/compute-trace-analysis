@@ -200,6 +200,37 @@ def test_table_outside_the_bundle_is_not_copied(
     assert not list(tmp_path.glob("cache/**/*.parquet"))
 
 
+@pytest.mark.parametrize("table", ["runtime", "osrt"])
+def test_summaries_of_several_bundles_are_summed_by_name(
+    tmp_path: pathlib.Path, table: str
+) -> None:
+    manifests = []
+    shards: list[dict[str, tuple[int, int]]] = [
+        {"read": (100, 2), "poll": (50, 1)},
+        {},
+        {"read": (30, 1), "open": (7, 4)},
+    ]
+    for shard, rows in enumerate(shards):
+        manifests.append(
+            _write_manifest(tmp_path / f"b{shard}", {table: "summary.parquet"})
+        )
+        pl.DataFrame(
+            [(name, *values) for name, values in rows.items()],
+            schema=table_schemas.OSRT,
+            orient="row",
+        ).write_parquet(tmp_path / f"b{shard}" / "summary.parquet")
+    manifests.append(_write_manifest(tmp_path / "without", {}))
+
+    tables = cta_reader.CtaBundleAdapter().ingest(
+        cta.TraceArtifact(format="cta", paths=tuple(manifests)),
+        tmp_path / "out",
+    )
+
+    merged = pl.read_parquet(tables[table])
+    assert merged.rows() == [("read", 130, 3), ("poll", 50, 1), ("open", 7, 4)]
+    assert merged.schema == table_schemas.OSRT
+
+
 def test_bundle_reached_through_a_linked_folder_is_read(
     tmp_path: pathlib.Path,
 ) -> None:

@@ -22,6 +22,9 @@ from cta.adapters import common
 MANIFEST_NAME = "cta_profile.json"
 SCHEMA_VERSION = 1
 
+# Totals per function name, without a rank column.
+_SUMMARY_TABLES = ("runtime", "osrt")
+
 _TABLE_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 
@@ -89,7 +92,7 @@ def _resolve_table_path(
     return resolved
 
 
-@plugins.register_adapter("cta", version="1.1")
+@plugins.register_adapter("cta", version="1.2")
 class CtaBundleAdapter:
     """Reads canonical CTA Parquet bundles (``cta_profile.json``).
 
@@ -99,7 +102,7 @@ class CtaBundleAdapter:
     """
 
     format_name = "cta"
-    version = "1.1"
+    version = "1.2"
 
     def detect(self, path: pathlib.Path) -> bool:
         """Returns whether ``path`` is a canonical CTA profile manifest.
@@ -152,7 +155,8 @@ class CtaBundleAdapter:
         For a single manifest, each table Parquet file is copied into
         ``out_dir`` so the original bundle directory is never mutated or moved
         by the cache store. For multiple manifests (e.g. multi-shard globs),
-        tables with the same name are concatenated.
+        tables with the same name are concatenated, and the ``runtime`` and
+        ``osrt`` summaries are summed by function name.
 
         Args:
             artifact: The CTA bundle manifest artifact to read.
@@ -195,4 +199,11 @@ class CtaBundleAdapter:
             )
             for table_name, frames in frames_by_table.items()
         }
+        for table_name in _SUMMARY_TABLES:
+            if table_name in merged:
+                merged[table_name] = (
+                    merged[table_name]
+                    .group_by("name", maintain_order=True)
+                    .agg(pl.col("duration_ns", "calls").sum())
+                )
         return common.write_tables(out_dir, merged)

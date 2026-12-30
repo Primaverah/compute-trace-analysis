@@ -323,6 +323,20 @@ def test_compared_timelines_have_the_same_time_scale(
     assert lengths[0] == pytest.approx(lengths[1])
 
 
+def test_timeline_legend_is_beside_the_bars(tmp_path: pathlib.Path) -> None:
+    trace = _kineto_trace(tmp_path / "t.json")
+    report = cta.analyze(trace, cache_dir=tmp_path / "cache")
+    chart, resolved = plots.build_chart(context.DataContext(report), "timeline")
+
+    fig = plots.render_chart(chart, resolved, tmp_path / "t.png")
+
+    fig.canvas.draw()
+    legend = fig.axes[0].get_legend()
+    assert legend is not None
+    assert legend.get_window_extent().x0 >= fig.axes[0].get_window_extent().x1
+    plt.close(fig)
+
+
 def test_step_trace_flags_drifting_run(tmp_path: pathlib.Path) -> None:
     drifting = _kineto_trace(
         tmp_path / "drift.json", steps=15, slowdown_us=120.0

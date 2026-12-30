@@ -4,6 +4,8 @@
 
 - `cta plot --kind topk` could not draw a cProfile or perf bundle and stopped with `No entity breakdown table`. It now shows the Python or native functions that take the most time, or that changed the most between two runs.
 
+- The legend of `cta plot --kind timeline` covered the bars. It is now next to them.
+
 - `cta plot --kind timeline` stretched each run to the full width, so a short run looked as long as a slow one. Compared runs now have the same time scale.
 
 - `cta plot --kind topk -O table=by_layer` ignored the option when a TensorRT run also had query times, and drew one bar for the whole run. It now plots the layers.

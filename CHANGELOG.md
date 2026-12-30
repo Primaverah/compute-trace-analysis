@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On NumPy 2.6, looking up steps and scopes could emit a `FutureWarning` or fail when warnings were treated as errors. JAX, Kineto and Nsight Systems traces now keep the same step and scope assignments without the warning (#156).
+
 - The Kineto and JAX JSON readers could silently replace a `}` closing the events array with `]`. They now reject mismatched brackets in the trace structure. Kineto 2.13 and JAX 2.7 refresh cached tables so previously accepted traces are checked again (#29).
 
 - Rows with the same value came out in a different order on each run, so two JSON reports of the same traces could differ. In one TensorRT comparison 59 of the 187 rows of `by_layer` could move. The hotspot tables of the `cpu` aspect and the `roofline_<label>` tables changed order as well. The `share_pct` of a single run could differ in its last digits, because the total was added up in that changing order. Rows with equal values are now sorted by name, `roofline_<label>` by kernel time and the `matrix_<label>` tables of `traffic_matrix` by rank, and the total is added up in name order (#146).

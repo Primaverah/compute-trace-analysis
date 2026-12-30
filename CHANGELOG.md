@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A quoted `"false"` in a YAML or TOML manifest previously turned on `allow_missing_gates`, allowing a misspelled gate metric to pass. The option now requires a boolean, and a null value still means false (#151).
+
 ## 0.2.0 - 2026-12-30
 
 The first release on PyPI. Many of the numbers CTA reports are corrected, so results can differ from 0.1.

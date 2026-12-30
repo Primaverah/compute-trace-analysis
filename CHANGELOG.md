@@ -4,6 +4,8 @@
 
 ## 0.2.0 - 2026-12-30
 
+The first release on PyPI. Many of the numbers CTA reports are corrected, so results can differ from 0.1.
+
 - A `.cta_cache` folder that came with someone else's files could make CTA read a Parquet file anywhere on the disk as a cached table. CTA now ignores a cache entry that points outside its own folder and reads the trace again.
 
 - Installing CTA needed a clone of the repository and a C compiler. It is now on PyPI: `pip install compute-trace-analysis`. There are wheels for Linux (x86_64 and aarch64) and for macOS on Apple silicon, for Python 3.12 and 3.13. Other systems compile it from the source package.

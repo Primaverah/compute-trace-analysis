@@ -245,7 +245,7 @@ def _decode(codes: np.ndarray, dictionary: list[str]) -> pl.Series:
     return pl.Series(dictionary, dtype=pl.String).gather(codes)
 
 
-@plugins.register_adapter("chakra", version="1.4")
+@plugins.register_adapter("chakra", version="1.5")
 class ChakraAdapter:
     """Reads Chakra .et protobuf execution traces (one file per rank).
 
@@ -255,7 +255,7 @@ class ChakraAdapter:
     """
 
     format_name = "chakra"
-    version = "1.4"
+    version = "1.5"
 
     def detect(self, path: pathlib.Path) -> bool:
         """Checks whether a file is a Chakra .et trace.

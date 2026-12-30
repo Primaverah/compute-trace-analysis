@@ -284,6 +284,13 @@ def _build_derived_op_columns(
     )
 
 
+def _check_times(
+    kind: str, name: str | int, start_ns: int, end_ns: int
+) -> None:
+    if start_ns < _I64_MIN or end_ns > _I64_MAX:
+        raise ValueError(f"time of {kind} {name!r} does not fit in 64 bits")
+
+
 class _JaxEventBuilder:
     """Column builder used by Perfetto reader."""
 
@@ -353,11 +360,13 @@ class _JaxEventBuilder:
         return code
 
     def add_step(self, step_num: int, start_ns: int, end_ns: int) -> None:
+        _check_times("step", step_num, start_ns, end_ns)
         self.step_id.append(step_num)
         self.step_start.append(start_ns)
         self.step_end.append(end_ns)
 
     def add_execution(self, module: str, start_ns: int, end_ns: int) -> None:
+        _check_times("execution", module, start_ns, end_ns)
         self.exec_module.append(self._intern(module))
         self.exec_start.append(start_ns)
         self.exec_end.append(end_ns)
@@ -370,6 +379,7 @@ class _JaxEventBuilder:
         thread_id: int,
         correlation_id: int,
     ) -> None:
+        _check_times("call", name, start_ns, end_ns)
         self.rcall_name.append(self._intern(name))
         self.rcall_start.append(start_ns)
         self.rcall_end.append(end_ns)
@@ -390,6 +400,7 @@ class _JaxEventBuilder:
         device: int,
         correlation_id: int,
     ) -> None:
+        _check_times("op", name, start_ns, end_ns)
         scope, scope_path = _compute_scope(arg_name, tf_op, module)
         self.op_name.append(self._intern(name))
         self.op_scope.append(self._intern(scope))

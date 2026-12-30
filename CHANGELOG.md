@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Comparing manifest groups with the same label could fail with a Polars traceback. The comparison now stops before ingesting traces and names the duplicate label (#154).
+- Comparing manifest groups with the same label could fail with a Polars traceback. The comparison now stops before ingesting traces and names the duplicate label and the groups that use it. Manifests that ran only aspects without this problem, such as `latency` or `overlap`, also need distinct labels now (#154).
 
 ## 0.2.0 - 2026-12-30
 

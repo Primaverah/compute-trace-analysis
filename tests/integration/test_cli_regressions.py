@@ -72,7 +72,7 @@ def test_manifest_rejects_duplicate_group_labels(
     )
 
     assert result.exit_code == 2
-    assert "Group labels must be unique: 'shared'" in result.output
+    assert "labels must be unique: 'shared' is used by a, b" in result.output
 
 
 def test_parse_gate_spec_rejects_non_numeric() -> None:

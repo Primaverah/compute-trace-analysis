@@ -6,7 +6,7 @@ entry points in ``cta.api`` build those from paths.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from concurrent import futures
 import contextvars
 import os
@@ -167,28 +167,30 @@ def select_aspects(
     return selected
 
 
+def _describe_shared(pairs: Iterable[tuple[str, str]]) -> str:
+    """Lists the names given more than once, each with its users."""
+    users_by_name: dict[str, list[str]] = {}
+    for name, user in pairs:
+        users_by_name.setdefault(name, []).append(user)
+    return "; ".join(
+        f"'{name}' is used by {', '.join(users)}"
+        for name, users in users_by_name.items()
+        if len(users) > 1
+    )
+
+
 def _check_distinct_groups(groups: Sequence[models.TrialGroup]) -> None:
     """Raises ValueError if two groups share an id or a label.
 
     Tables are looked up by group id, so a shared id would give both groups
     the tables of the last one. Labels name columns in comparisons.
     """
-    labels_by_id: dict[str, list[str]] = {}
-    for group in groups:
-        labels_by_id.setdefault(group.group_id, []).append(group.label)
-    shared = [
-        f"'{group_id}' is used by {', '.join(labels)}"
-        for group_id, labels in labels_by_id.items()
-        if len(labels) > 1
-    ]
-    if shared:
-        raise ValueError(f"Group ids must be unique: {'; '.join(shared)}")
-
-    seen: set[str] = set()
-    for group in groups:
-        if group.label in seen:
-            raise ValueError(f"Group labels must be unique: {group.label!r}")
-        seen.add(group.label)
+    shared_ids = _describe_shared((g.group_id, g.label) for g in groups)
+    if shared_ids:
+        raise ValueError(f"Group ids must be unique: {shared_ids}")
+    shared_labels = _describe_shared((g.label, g.group_id) for g in groups)
+    if shared_labels:
+        raise ValueError(f"Group labels must be unique: {shared_labels}")
 
 
 def _check_step_limits(config: models.AnalysisConfig) -> None:

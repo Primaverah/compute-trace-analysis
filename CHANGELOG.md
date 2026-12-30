@@ -4,6 +4,8 @@
 
 - `cta plot --kind topk` could not draw a cProfile or perf bundle and stopped with `No entity breakdown table`. It now shows the Python or native functions that take the most time, or that changed the most between two runs.
 
+- `cta plot --kind timeline` stretched each run to the full width, so a short run looked as long as a slow one. Compared runs now have the same time scale.
+
 - `cta plot --kind topk -O table=by_layer` ignored the option when a TensorRT run also had query times, and drew one bar for the whole run. It now plots the layers.
 
 - Times and sizes too large for 64 bits wrapped around. A Chakra `duration_micros` that does not fit in 64 bits of nanoseconds became a short duration, and an XPlane event near the end of the range could end before it started. A `.pftrace` file with such a time crashed with an `OverflowError`, and a JAX trace longer than 2^63 ns with a Polars error. All of these are now an error that says which node, event or trace it was. Page and sector counts of Chakra storage nodes are read as 32-bit numbers, as Chakra defines them. The chakra adapter's version 1.5 covers this too (#30).

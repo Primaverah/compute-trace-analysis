@@ -302,6 +302,27 @@ def test_topk_table_reaches_layers_of_a_timed_run(
     assert set(_topk_bars(report, "by_layer")) == set(layers["name"])
 
 
+def test_compared_timelines_have_the_same_time_scale(
+    tmp_path: pathlib.Path,
+) -> None:
+    short = _kineto_trace(tmp_path / "short.json", steps=2)
+    long = _kineto_trace(tmp_path / "long.json", steps=4)
+    report = cta.compare(short, long, cache_dir=tmp_path / "cache")
+
+    chart, _ = plots.build_chart(context.DataContext(report), "timeline")
+
+    lengths = []
+    for panel in chart.panels:
+        assert panel.xrange is not None
+        low, high = panel.xrange
+        starts = [x for trace in panel.traces for x in trace.x or ()]
+        ends = [x for trace in panel.traces for x in trace.x1 or ()]
+        assert low < min(starts)
+        assert max(ends) < high
+        lengths.append(high - low)
+    assert lengths[0] == pytest.approx(lengths[1])
+
+
 def test_step_trace_flags_drifting_run(tmp_path: pathlib.Path) -> None:
     drifting = _kineto_trace(
         tmp_path / "drift.json", steps=15, slowdown_us=120.0

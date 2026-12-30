@@ -7,6 +7,7 @@ loaded first.
 from __future__ import annotations
 
 from collections.abc import Iterable
+import dataclasses
 import glob
 import json
 import pathlib
@@ -310,17 +311,19 @@ def resolve_trial_group(
     """Builds a trial group from a group, a bundle, a path or several trials.
 
     Args:
-        source: A trial group (returned unchanged), a run bundle (one
-            trial), a path or glob for ``resolve_bundle`` (one trial), or an
-            iterable of paths and bundles (one trial each; paths are
-            resolved with ``resolve_bundle``).
-        label: Group label. Defaults to the label of the (first) bundle.
-        tags: Group tags. Defaults to the metadata of the (first) bundle. A
-            path ``source`` also receives them as bundle metadata.
+        source: A trial group, a run bundle (one trial), a path or glob
+            for ``resolve_bundle`` (one trial), or an iterable of paths and
+            bundles (one trial each).
+        label: Defaults to the existing group's label or the first bundle's
+            label. An empty string clears the label.
+        tags: Defaults to the existing group's tags or the first bundle's
+            metadata. An empty mapping clears the group tags. A path
+            ``source`` also receives the supplied tags as bundle metadata.
 
     Returns:
         The trial group. Its id is the bundle's run id for a single bundle
-        or path, and the group label for an iterable.
+        or path, and the group label for an iterable. An existing group
+        keeps its id and trials and is copied only for explicit overrides.
 
     Raises:
         FileNotFoundError: A path does not exist or a glob matches nothing.
@@ -328,16 +331,21 @@ def resolve_trial_group(
             trace file.
     """
     if isinstance(source, models.TrialGroup):
-        return source
+        if label is None and tags is None:
+            return source
+        return dataclasses.replace(
+            source,
+            label=source.label if label is None else label,
+            tags=dict(source.tags if tags is None else tags),
+        )
     if isinstance(source, (str, pathlib.Path)):
         source = resolve_bundle(source, label=label, metadata=tags)
     if isinstance(source, models.RunBundle):
-        group_label = label or source.label
         return models.TrialGroup(
             group_id=source.run_id,
-            label=group_label,
+            label=source.label if label is None else label,
             trials=(source,),
-            tags=dict(tags or source.metadata),
+            tags=dict(source.metadata if tags is None else tags),
         )
     bundles = tuple(
         item if isinstance(item, models.RunBundle) else resolve_bundle(item)
@@ -345,10 +353,10 @@ def resolve_trial_group(
     )
     if not bundles:
         raise ValueError("TrialGroup requires at least one RunBundle")
-    group_label = label or bundles[0].label
+    group_label = bundles[0].label if label is None else label
     return models.TrialGroup(
         group_id=group_label,
         label=group_label,
         trials=bundles,
-        tags=dict(tags or bundles[0].metadata),
+        tags=dict(bundles[0].metadata if tags is None else tags),
     )

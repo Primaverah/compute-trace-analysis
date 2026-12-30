@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A misplaced gate could silently disable a regression check. Unknown keys under `config` and at the top level of a manifest now raise an error, even if their value is null or they only hold a YAML anchor. Manifest gates accept percentages such as `"+5%"` just like `--gate`. Both `cta compare` and `cta plot` now reject boolean thresholds such as `true`, which used to mean 1% (#52).
+
+- Null YAML options, group IDs, labels and tags now use their defaults. Passing a trial group to `analyze` or `compare` now honors explicit labels without changing the original group. In `resolve_trial_group`, an empty label or tag mapping clears that field for every source type (#52).
+
 - Comparing manifest groups with the same label could fail with a Polars traceback. The comparison now stops before ingesting traces and names the duplicate label and the groups that use it. Manifests that ran only aspects without this problem, such as `latency` or `overlap`, also need distinct labels now (#154).
 
 - A quoted `"false"` in a YAML or TOML manifest previously turned on `allow_missing_gates`, allowing a misspelled gate metric to pass. The option now requires a boolean, and a null value still means false (#151).

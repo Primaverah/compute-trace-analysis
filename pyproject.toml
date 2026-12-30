@@ -1,5 +1,6 @@
 [build-system]
-requires = ["hatchling", "cython>=3.0", "setuptools>=68", "numpy>=1.26"]
+# Extensions built with NumPy 2 also load on NumPy 1.26.
+requires = ["hatchling>=1.27", "cython>=3.0", "setuptools>=68", "numpy>=2.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -7,7 +8,8 @@ name = "compute-trace-analysis"
 dynamic = ["version"]
 description = "Cross-platform multi-trace and multi-aspect performance comparison framework for AI/HPC schedules and GPU profilers"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "GPL-2.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 authors = [
     { name = "Abhinaba Chakraborty", email = "abhinabacr4@gmail.com" }
@@ -25,10 +27,9 @@ keywords = [
     "jetson",
 ]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: GNU General Public License v2 (GPLv2)",
     "Operating System :: POSIX :: Linux",
     "Operating System :: MacOS",
     "Programming Language :: Python :: 3.12",
@@ -71,6 +72,8 @@ cta = "cta.cli.app:main"
 [project.urls]
 Repository = "https://github.com/cabhinaba3/compute-trace-analysis"
 Issues = "https://github.com/cabhinaba3/compute-trace-analysis/issues"
+Documentation = "https://github.com/cabhinaba3/compute-trace-analysis/blob/main/docs/usage.md"
+Changelog = "https://github.com/cabhinaba3/compute-trace-analysis/blob/main/CHANGELOG.md"
 
 [tool.hatch.metadata]
 allow-direct-references = true
@@ -86,10 +89,13 @@ include = [
     "/src",
     "/tests",
     "/examples",
+    "/docs",
+    "/scripts",
     "/hatch_build.py",
     "/pyproject.toml",
     "/README.md",
     "/CHANGELOG.md",
+    "/CONTRIBUTING.md",
     "/LICENSE",
     "/CITATION.cff",
     "/codemeta.json",

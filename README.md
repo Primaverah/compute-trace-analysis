@@ -30,14 +30,7 @@ cta plot baseline.json.gz candidate.json.gz            # draw them (needs `.[viz
 
 ## Extending
 
-Trace formats, wrapper profilers, aspects, plot kinds and export formats are plugins, and the built-in ones register the same way as yours. Decorate a class or function with `cta.register_adapter`, `cta.register_profiler`, `cta.register_aspect`, `cta.register_plot` or `cta.register_writer`, and make the module importable through the `cta.plugins` entry-point group:
-
-```toml
-[project.entry-points."cta.plugins"]
-my_format = "my_package.cta_format"
-```
-
-CTA imports the plugins the first time it looks up a format, aspect, plot kind or export format. `cta/plugins.py` documents the adapter and aspect interfaces, and `cta/table_schemas.py` the shapes of the tables that several adapters share.
+You can [add your own](docs/extending.md) trace formats, profilers, comparisons, plots and export formats.
 
 ## Layout
 

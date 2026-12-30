@@ -38,7 +38,7 @@ _KERNEL_DIFF_KEY_BY_TABLE = {"by_family": "op_family", "by_scope": "scope"}
     options={
         "top_k": registry.Opt("int", 10, "How many entities."),
         "table": registry.Opt(
-            "str", None, "Table of kernels, e.g. by_kernel or by_scope."
+            "str", None, "Report table, e.g. by_kernel, by_scope or by_layer."
         ),
     },
     needs="a per-entity report table (kernels, layer_fusion, cpu, ...)",
@@ -47,7 +47,7 @@ def topk(ctx: context.DataContext, options: dict[str, Any]) -> ir.Chart:
     """Plots the top-K entities by time (one group) or by delta (two groups).
 
     The entities come from the first per-entity report table that has the
-    needed column; the `table` option puts a kernels table first.
+    needed column; the `table` option puts the table of that name first.
 
     Args:
         ctx: Data access for the report being plotted.
@@ -141,6 +141,7 @@ def _topk_table(
         key_column = _KERNEL_DIFF_KEY_BY_TABLE.get(table_name, "canonical_name")
         candidates = [
             ("kernels", table_name, key_column, "ms"),
+            *(source for source in _TOPK_SOURCES if source[1] == table_name),
             *candidates,
         ]
     for aspect_name, table_name, key_column, unit in candidates:

@@ -284,6 +284,24 @@ def test_topk_shows_cpu_functions(tmp_path: pathlib.Path) -> None:
     assert pair == pytest.approx({"job.py:1:find": -80.0, "sum": 1.0})
 
 
+def test_topk_table_reaches_layers_of_a_timed_run(
+    tmp_path: pathlib.Path,
+) -> None:
+    for name, fused in (("base", False), ("cand", True)):
+        trtexec.write_timing(tmp_path / name / "times.json")
+        trtexec.write_layers(
+            tmp_path / name / "profile.json",
+            tmp_path / name / "layers.json",
+            fused=fused,
+        )
+    report = cta.compare(
+        tmp_path / "base", tmp_path / "cand", cache_dir=tmp_path / "cache"
+    )
+
+    layers = report.to_polars("layer_fusion", table="by_layer")
+    assert set(_topk_bars(report, "by_layer")) == set(layers["name"])
+
+
 def test_step_trace_flags_drifting_run(tmp_path: pathlib.Path) -> None:
     drifting = _kineto_trace(
         tmp_path / "drift.json", steps=15, slowdown_us=120.0

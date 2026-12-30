@@ -276,7 +276,7 @@ def _label_events(
     event_steps = np.append(step_ids, -1).astype(np.int32)[step_range_ids]
     scope_texts = pl.Series([*texts, ""], dtype=pl.String)
     event_scopes = scope_texts.gather(
-        np.append(scope_code, len(texts))[scope_range_ids]
+        np.append(scope_code, [len(texts)])[scope_range_ids]
     )
     event_scope_paths = intervals.range_paths(
         scope_ranges,

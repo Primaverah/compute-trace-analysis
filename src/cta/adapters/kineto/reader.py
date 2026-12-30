@@ -293,7 +293,7 @@ def _ingest_shard(
         )
         # Range id -1 (no enclosing op) indexes the trailing "".
         names_with_blank = np.array([*names, ""], dtype=object)
-        op_codes = np.append(columns["op_name"], -1)
+        op_codes = np.append(columns["op_name"], [-1])
         has_launch = launch_thread >= 0
         scopes = np.where(has_launch, names_with_blank[op_codes[op_ids]], "")
         scope_paths = np.where(

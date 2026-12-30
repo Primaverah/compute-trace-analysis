@@ -14,7 +14,7 @@
 
 - CPU hotspot tables overstated functions and modules that appeared in only some trials. Their time and counts now include zero for trials that recorded the metric without that function or module (#51).
 
-- The `os_runtime` aspect counted lock waits such as `sem_wait` as both lock time and sleep/poll time. They now count only as lock time. The `by_syscall` table now sums all shards of a trial and includes zero for a syscall missing from a trial that recorded other calls (#32, #51).
+- The `os_runtime` aspect counted lock waits such as `sem_wait` as both lock time and sleep/poll time. They now count only as lock time. The `by_syscall` table now sums all shards of a trial and includes zero for a syscall missing from a trial that recorded other calls. Its call counts are no longer rounded to whole numbers, so a mean can be 1.5 (#32, #51).
 
 - Collectives in JAX traces had 0 bytes and no group, so they had no bandwidth, and a collective over part of the devices was treated as one over all of them. An allreduce between 2 of 8 devices got the bus-bandwidth factor of 8 (1.75 instead of 1), and wait skew compared calls of different groups. The size, data type, group and group size now come from the compiled programs in the `.xplane.pb` file, which must be next to the `.trace.json.gz` file, where JAX writes it. Without it they stay empty (#82).
 

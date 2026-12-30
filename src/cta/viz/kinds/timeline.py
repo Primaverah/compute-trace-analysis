@@ -130,9 +130,28 @@ def timeline(ctx: context.DataContext, options: dict[str, Any]) -> ir.Chart:
                 legend=panel_index == 0,
             )
         )
+    _share_time_scale(panels)
     return chart_helpers.grid(
         "GPU timeline", panels, max_cols=1, notes="; ".join(notes)
     )
+
+
+def _share_time_scale(panels: list[ir.Panel]) -> None:
+    """Gives the panels equally long time axes, each from its first bar."""
+    if len(panels) < 2 or not all(panel.traces for panel in panels):
+        return
+    starts = [
+        min(x for trace in panel.traces for x in trace.x or ())
+        for panel in panels
+    ]
+    ends = [
+        max(x for trace in panel.traces for x in trace.x1 or ())
+        for panel in panels
+    ]
+    longest = max(end - start for start, end in zip(starts, ends, strict=True))
+    margin = 0.02 * longest
+    for panel, start in zip(panels, starts, strict=True):
+        panel.xrange = (start - margin, start + longest + margin)
 
 
 @registry.register_plot(

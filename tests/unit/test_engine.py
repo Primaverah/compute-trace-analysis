@@ -428,6 +428,26 @@ groups:
         cta.run_comparison(groups, config)
 
 
+def test_shared_group_labels_are_rejected_before_ingestion(
+    tmp_path: pathlib.Path,
+) -> None:
+    _write_mock_run(tmp_path / "run", [100.0])
+    manifest_path = tmp_path / "sweep.yaml"
+    manifest_path.write_text(
+        "groups:\n"
+        "  - {id: a, label: x, path: run}\n"
+        "  - {id: b, label: y, path: run}\n"
+        "  - {id: c, label: x, path: run}\n"
+        "  - {id: d, label: y, path: run}\n"
+    )
+    groups, config = cta.load_manifest(manifest_path)
+    with pytest.raises(
+        ValueError, match="'x' is used by a, c; 'y' is used by b, d"
+    ):
+        cta.run_comparison(groups, config)
+    assert not (tmp_path / ".cta_cache").exists()
+
+
 @pytest.mark.parametrize(
     ("option", "value", "message"),
     [

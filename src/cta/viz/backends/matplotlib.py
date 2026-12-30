@@ -471,7 +471,15 @@ def _finish_axes(
         ax.invert_yaxis()
     handles, legend_labels = ax.get_legend_handles_labels()
     if panel.legend and handles and (is_labelled or legend_labels):
-        ax.legend(frameon=False, loc="best")
+        if any(trace.mark == "segment" for trace in panel.traces):
+            # "best" ignores the bars of a timeline and covers them.
+            ax.legend(
+                frameon=False,
+                loc="upper left",
+                bbox_to_anchor=(1, 1),
+            )
+        else:
+            ax.legend(frameon=False, loc="best")
 
 
 def _draw_bars(

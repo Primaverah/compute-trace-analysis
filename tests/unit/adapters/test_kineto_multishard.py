@@ -395,6 +395,7 @@ def _scope_trace(path: pathlib.Path) -> pathlib.Path:
     return path
 
 
+@pytest.mark.filterwarnings("error::FutureWarning")
 def test_scope_is_innermost_enclosing_op_on_the_launching_thread(
     tmp_path: pathlib.Path,
 ) -> None:

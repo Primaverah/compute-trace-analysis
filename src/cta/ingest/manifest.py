@@ -101,8 +101,8 @@ def load_manifest(
             no file.
         ValueError: The manifest has no top-level ``groups`` list, a group
             has neither ``path`` nor ``trials``, a config key is unknown, a
-            gate threshold is invalid, or ``config.cost`` is incomplete or
-            invalid.
+            gate threshold is invalid, ``config.allow_missing_gates`` is
+            not a boolean, or ``config.cost`` is incomplete or invalid.
     """
     manifest_path = pathlib.Path(path).resolve()
     base_dir = manifest_path.parent
@@ -179,14 +179,21 @@ def load_manifest(
         else None
     )
 
+    allow_missing_gates = config_section.get("allow_missing_gates")
+    if allow_missing_gates is None:
+        allow_missing_gates = False
+    if not isinstance(allow_missing_gates, bool):
+        raise ValueError(
+            "Manifest config.allow_missing_gates must be a boolean, "
+            f"got {allow_missing_gates!r}"
+        )
+
     config = models.AnalysisConfig(
         aspects=aspects,
         warmup_steps=int(config_section.get("warmup_steps", 0)),
         max_steps=_optional_int(config_section, "max_steps"),
         gates=gates,
-        allow_missing_gates=bool(
-            config_section.get("allow_missing_gates", False)
-        ),
+        allow_missing_gates=allow_missing_gates,
         collective_algorithm=str(
             config_section.get("collective_algorithm", "ring")
         ),

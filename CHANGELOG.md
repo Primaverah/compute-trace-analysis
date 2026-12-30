@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A quoted `"false"` in a YAML or TOML manifest previously turned on `allow_missing_gates`, allowing a misspelled gate metric to pass. The option now requires a boolean (#151).
+
 ## 0.2.0 - 2026-12-30
 
 The first release on PyPI. Many of the numbers CTA reports are corrected, so results can differ from 0.1.
@@ -43,8 +45,6 @@ The first release on PyPI. Many of the numbers CTA reports are corrected, so res
 - Rows with the same value came out in a different order on each run, so two JSON reports of the same traces could differ. In one TensorRT comparison 59 of the 187 rows of `by_layer` could move. The hotspot tables of the `cpu` aspect and the `roofline_<label>` tables changed order as well. The `share_pct` of a single run could differ in its last digits, because the total was added up in that changing order. Rows with equal values are now sorted by name, `roofline_<label>` by kernel time and the `matrix_<label>` tables of `traffic_matrix` by rank, and the total is added up in name order (#146).
 
 - The warning that a trace has no step markers only appeared the first time the trace was read. Once its tables were in the cache, nothing said that the steps were guessed or that the whole trace counted as one step. The JAX warning about HLO modules that cannot be read was lost the same way. Warnings are now saved with the cached tables and repeated on every run. The nsys adapter's version is now 2.12 and the jax adapter's 2.6, so their traces are ingested again once (#145).
-
-- A quoted `"false"` in a YAML or TOML manifest previously turned on `allow_missing_gates`, allowing a misspelled gate metric to pass. The option now requires a boolean (#151).
 
 - A failed gate said how much slower a run got, but not what that costs. With `--cost-per-gpu-hour`, `--gpus` and `--hours-per-month`, or `cost` under `config` in a manifest, `cta compare` now prints a monthly estimate below each failed gate on `mean_step_ms` or `throughput_per_s`, with the steps, skipped warm-up steps and runs it is based on. Other metrics get no amount, and neither does a change between two groups of several runs that is not significant. A plugin aspect names the metrics that can have a cost with `run_time_metrics` in `register_aspect`. With or without these options, the JSON report now has every field of each failed gate in `gate_violations`, and the runs, steps and skipped warm-up steps of each group in `scalars.latency` (#59).
 

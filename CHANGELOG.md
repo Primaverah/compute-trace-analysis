@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A quoted `"false"` in a YAML or TOML manifest previously turned on `allow_missing_gates`, allowing a misspelled gate metric to pass. The option now requires a boolean (#151).
+- A quoted `"false"` in a YAML or TOML manifest previously turned on `allow_missing_gates`, allowing a misspelled gate metric to pass. The option now requires a boolean, and a null value still means false (#151).
 
 ## 0.2.0 - 2026-12-30
 

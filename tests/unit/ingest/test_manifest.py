@@ -23,7 +23,7 @@ def test_allow_missing_gates_rejects_non_booleans(
     path = tmp_path / f"sweep.{suffix}"
     path.write_text(contents)
     with pytest.raises(
-        ValueError, match="allow_missing_gates must be a boolean"
+        ValueError, match="allow_missing_gates must be a boolean, got"
     ):
         manifest.load_manifest(path)
 
@@ -32,6 +32,7 @@ def test_allow_missing_gates_rejects_non_booleans(
     ("contents", "expected"),
     [
         ("groups: []", False),
+        ("groups: []\nconfig: {allow_missing_gates: null}", False),
         ("groups: []\nconfig: {allow_missing_gates: false}", False),
         ("groups: []\nconfig: {allow_missing_gates: true}", True),
     ],

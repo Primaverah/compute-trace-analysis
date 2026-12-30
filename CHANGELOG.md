@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Missing traces and invalid export paths could print a traceback; the CLI now reports the path and exits with code 2. Unsupported report formats fail before analysis. Plotting a manifest now respects an explicit cache directory instead of ignoring it, and a profiler killed by a signal returns the shell-compatible exit code (#53).
+
 - A misplaced gate could silently disable a regression check. Unknown keys under `config` and at the top level of a manifest now raise an error, even if their value is null or they only hold a YAML anchor. Manifest gates accept percentages such as `"+5%"` just like `--gate`. Both `cta compare` and `cta plot` now reject boolean thresholds such as `true`, which used to mean 1% (#52).
 
 - Null YAML options, group IDs, labels and tags now use their defaults. Passing a trial group to `analyze` or `compare` now honors explicit labels without changing the original group. In `resolve_trial_group`, an empty label or tag mapping clears that field for every source type (#52).

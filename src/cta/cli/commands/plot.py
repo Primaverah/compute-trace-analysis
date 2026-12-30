@@ -160,8 +160,12 @@ def plot_command(
         ),
     ] = None,
     cache_dir: Annotated[
-        pathlib.Path, typer.Option("--cache-dir")
-    ] = pathlib.Path(".cta_cache"),
+        pathlib.Path | None,
+        typer.Option(
+            "--cache-dir",
+            help="Cache directory (default .cta_cache; overrides manifest).",
+        ),
+    ] = None,
     list_kinds: Annotated[
         bool,
         typer.Option(
@@ -196,6 +200,8 @@ def plot_command(
             groups, config = ingest_manifest.load_manifest(
                 manifest, read_cost=False
             )
+            if cache_dir is not None:
+                config.cache_dir = cache_dir
             report = engine.run_comparison(groups, config)
         elif traces:
             if len(traces) == 1:
@@ -203,7 +209,7 @@ def plot_command(
                     traces[0],
                     warmup_steps=warmup_steps,
                     max_steps=max_steps,
-                    cache_dir=cache_dir,
+                    cache_dir=cache_dir or pathlib.Path(".cta_cache"),
                 )
             else:
                 report = api.compare(
@@ -212,7 +218,7 @@ def plot_command(
                     *traces[2:],
                     warmup_steps=warmup_steps,
                     max_steps=max_steps,
-                    cache_dir=cache_dir,
+                    cache_dir=cache_dir or pathlib.Path(".cta_cache"),
                 )
         else:
             raise typer.BadParameter(
@@ -287,7 +293,7 @@ def plot_command(
             )
         if not drawn_count:
             raise ValueError("no plot could be drawn for these traces")
-    except (ValueError, ImportError, FileNotFoundError) as exc:
+    except output.COMMAND_ERRORS as exc:
         output.print_error(exc)
         raise typer.Exit(code=2) from exc
 

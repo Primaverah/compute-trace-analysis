@@ -188,6 +188,7 @@ def compare_command(
     from cta import gating
     from cta.ingest import manifest as ingest_manifest
 
+    output.check_output_format(output_format)
     output.check_export_formats(out_dir, export)
     try:
         gates = gating.parse_gate_spec(gate)
@@ -256,13 +257,13 @@ def compare_command(
                 labels=output.split_comma_separated(labels),
                 cost=cost.inputs_from_options(cost_options),
             )
-    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        output.emit_report(report, output_format, out_dir, export)
+    except output.COMMAND_ERRORS as exc:
         # For example an unknown gate metric, no common formats or
         # inapplicable aspects.
         output.print_error(exc)
         raise typer.Exit(code=2) from exc
 
-    output.emit_report(report, output_format, out_dir, export)
     used = report.config
     if used is not None and used.cost is not None and not used.gates:
         output.print_warning("The cost options have no effect without a gate.")

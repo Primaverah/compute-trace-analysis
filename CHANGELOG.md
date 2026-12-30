@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- A CTA bundle could list a table outside its own folder, and CTA copied that file into its cache, whatever it was. Reading such a bundle is now an error. This includes tables behind a symbolic link that leads out of the folder, so copy those into the bundle. `cta cache clear` removes files that were copied before (#44).
+
+- Reading several CTA bundles as one run kept a row per bundle for each CUDA and OS runtime function. The rows are now summed by function name, as the nsys and kineto adapters do. The cta adapter's version is now 1.2, so bundles are ingested again once (#44).
+
+- `cta plot --kind topk` could not draw a cProfile or perf bundle and stopped with `No entity breakdown table`. It now shows the Python or native functions that take the most time, or that changed the most between two runs.
+
+- The legend of `cta plot --kind timeline` covered the bars. It is now next to them.
+
+- `cta plot --kind timeline` stretched each run to the full width, so a short run looked as long as a slow one. Compared runs now have the same time scale.
+
+- `cta plot --kind topk -O table=by_layer` ignored the option when a TensorRT run also had query times, and drew one bar for the whole run. It now plots the layers.
+
+- The scripts in `examples/` only ran on traces you had to bring, and the example manifest named folders that do not exist. There are now four examples that run as they are: two versions of a Python script, GPT-2 at two batch sizes, ResNet-50 in FP32 and FP16, and a Chakra trace with two GOAL schedules. The details of the README moved to `docs/` and `CONTRIBUTING.md`.
+
+- Times and sizes too large for 64 bits wrapped around. A Chakra `duration_micros` that does not fit in 64 bits of nanoseconds became a short duration, and an XPlane event near the end of the range could end before it started. A `.pftrace` file with such a time crashed with an `OverflowError`, and a JAX trace longer than 2^63 ns with a Polars error. All of these are now an error that says which node, event or trace it was. Page and sector counts of Chakra storage nodes are read as 32-bit numbers, as Chakra defines them. The chakra adapter's version 1.5 covers this too (#30).
+
+- A Chakra attribute that should be a number but was not, such as the text `abc`, a NaN or a list, was read as 0. A send with such a `comm_dst` went to rank 0, and such a `comm_size` hid a good `tensor_size`. These attributes now count as missing. Text after a NUL byte was ignored, so `42\0junk` was read as 42, and text or a float above the signed 64-bit range became 2^63 - 1 or 0. Numbers up to 2^64 - 1 are now exact. A larger `comm_size`, `tensor_size` or `num_ops` is an error that names the node, and a larger rank or tag is capped like other large integers. A `pg_name` stored as bytes is now read as text instead of `0`. The chakra adapter's version is now 1.5, so its traces are ingested again once (#30).
+
+- A field number of 2^32 or more in a Chakra `.et`, `.xplane.pb` or `.pftrace` file was cut to its low 32 bits, so field 2^32 + 1 of a damaged file was read as field 1 and could set a node id or a timestamp. Numbers from 2^29, the first that protobuf does not allow, to 2^32 - 1 were skipped. Such a file is now an error (#30).
+
+- A plugin registered before the first lookup could be replaced by the built-in it was meant to override, and so could an installed plugin for the `perf` profiler. A plugin now replaces a built-in of the same name whichever is imported first, and keeps its position and aliases. Threads that made the first lookups at the same time could also miss plugins, as could every lookup after a failed import. Lookups now wait until all plugins are loaded, and the next one retries a failed import (#42).
+
+- On NumPy 2.6, looking up steps and scopes could emit a `FutureWarning` or fail when warnings were treated as errors. JAX, Kineto and Nsight Systems traces now keep the same step and scope assignments without the warning (#156).
+
 - The Kineto and JAX JSON readers could silently replace a `}` closing the events array with `]`. They now reject mismatched brackets in the trace structure. Kineto 2.13 and JAX 2.7 refresh cached tables so previously accepted traces are checked again (#29).
 
 - Rows with the same value came out in a different order on each run, so two JSON reports of the same traces could differ. In one TensorRT comparison 59 of the 187 rows of `by_layer` could move. The hotspot tables of the `cpu` aspect and the `roofline_<label>` tables changed order as well. The `share_pct` of a single run could differ in its last digits, because the total was added up in that changing order. Rows with equal values are now sorted by name, `roofline_<label>` by kernel time and the `matrix_<label>` tables of `traffic_matrix` by rank, and the total is added up in name order (#146).
@@ -11,6 +35,8 @@
 - A failed gate said how much slower a run got, but not what that costs. With `--cost-per-gpu-hour`, `--gpus` and `--hours-per-month`, or `cost` under `config` in a manifest, `cta compare` now prints a monthly estimate below each failed gate on `mean_step_ms` or `throughput_per_s`, with the steps, skipped warm-up steps and runs it is based on. Other metrics get no amount, and neither does a change between two groups of several runs that is not significant. A plugin aspect names the metrics that can have a cost with `run_time_metrics` in `register_aspect`. With or without these options, the JSON report now has every field of each failed gate in `gate_violations`, and the runs, steps and skipped warm-up steps of each group in `scalars.latency` (#59).
 
 - CPU hotspot tables overstated functions and modules that appeared in only some trials. Their time and counts now include zero for trials that recorded the metric without that function or module (#51).
+
+- The `os_runtime` aspect counted lock waits such as `sem_wait` as both lock time and sleep/poll time. They now count only as lock time. The `by_syscall` table now sums all shards of a trial and includes zero for a syscall missing from a trial that recorded other calls. Its call counts are no longer rounded to whole numbers, so a mean can be 1.5 (#32, #51).
 
 - Collectives in JAX traces had 0 bytes and no group, so they had no bandwidth, and a collective over part of the devices was treated as one over all of them. An allreduce between 2 of 8 devices got the bus-bandwidth factor of 8 (1.75 instead of 1), and wait skew compared calls of different groups. The size, data type, group and group size now come from the compiled programs in the `.xplane.pb` file, which must be next to the `.trace.json.gz` file, where JAX writes it. Without it they stay empty (#82).
 

@@ -14,6 +14,8 @@ import cta
 from cta import models
 from cta import table_schemas
 from cta.cli import app as cli_app
+from cta.profiling import bundle as bundle_mod
+from cta.profiling import recorder as recorder_mod
 from cta.viz import context
 from cta.viz import ir
 from cta.viz import plots
@@ -205,9 +207,32 @@ def _two_kernel_trace(
     return path
 
 
-def _topk_bars(report: models.Report) -> dict[str, float]:
+def _cpu_bundle(out_dir: pathlib.Path, self_ms: dict[str, int]) -> pathlib.Path:
+    recorder = recorder_mod.TraceRecorder()
+    for name, value in self_ms.items():
+        recorder.add_cpu_function(name, value * 1_000_000, module="job.py")
+    bundle_mod.write_canonical_bundle(
+        out_dir,
+        recorder.to_tables(),
+        label=out_dir.name,
+        profiler="cprofile",
+        sidecar=None,
+        command=None,
+        duration_s=0.1,
+        options={},
+        profiler_args=(),
+        metadata=None,
+        raw_dir=out_dir.parent / "raw",
+        keep_raw=False,
+    )
+    return out_dir
+
+
+def _topk_bars(
+    report: models.Report, table: str | None = "by_kernel"
+) -> dict[str, float]:
     chart, _ = plots.build_chart(
-        context.DataContext(report), "topk", {"table": "by_kernel"}
+        context.DataContext(report), "topk", {"table": table} if table else {}
     )
     bars = [
         bar
@@ -245,6 +270,71 @@ def test_topk_leaves_anonymous_namespace_out_of_labels(
     bars = _topk_bars(cta.analyze(trace, cache_dir=tmp_path / "cache"))
 
     assert set(bars) == {"softmax_kernel", "at::native::reduce_kernel"}
+
+
+def test_topk_shows_cpu_functions(tmp_path: pathlib.Path) -> None:
+    base = _cpu_bundle(tmp_path / "base", {"job.py:1:find": 90, "sum": 5})
+    cand = _cpu_bundle(tmp_path / "cand", {"job.py:1:find": 10, "sum": 6})
+    cache_dir = tmp_path / "cache"
+
+    single = _topk_bars(cta.analyze(base, cache_dir=cache_dir), table=None)
+    pair = _topk_bars(cta.compare(base, cand, cache_dir=cache_dir), table=None)
+
+    assert single == pytest.approx({"job.py:1:find": 90.0, "sum": 5.0})
+    assert pair == pytest.approx({"job.py:1:find": -80.0, "sum": 1.0})
+
+
+def test_topk_table_reaches_layers_of_a_timed_run(
+    tmp_path: pathlib.Path,
+) -> None:
+    for name, fused in (("base", False), ("cand", True)):
+        trtexec.write_timing(tmp_path / name / "times.json")
+        trtexec.write_layers(
+            tmp_path / name / "profile.json",
+            tmp_path / name / "layers.json",
+            fused=fused,
+        )
+    report = cta.compare(
+        tmp_path / "base", tmp_path / "cand", cache_dir=tmp_path / "cache"
+    )
+
+    layers = report.to_polars("layer_fusion", table="by_layer")
+    assert set(_topk_bars(report, "by_layer")) == set(layers["name"])
+
+
+def test_compared_timelines_have_the_same_time_scale(
+    tmp_path: pathlib.Path,
+) -> None:
+    short = _kineto_trace(tmp_path / "short.json", steps=2)
+    long = _kineto_trace(tmp_path / "long.json", steps=4)
+    report = cta.compare(short, long, cache_dir=tmp_path / "cache")
+
+    chart, _ = plots.build_chart(context.DataContext(report), "timeline")
+
+    lengths = []
+    for panel in chart.panels:
+        assert panel.xrange is not None
+        low, high = panel.xrange
+        starts = [x for trace in panel.traces for x in trace.x or ()]
+        ends = [x for trace in panel.traces for x in trace.x1 or ()]
+        assert low < min(starts)
+        assert max(ends) < high
+        lengths.append(high - low)
+    assert lengths[0] == pytest.approx(lengths[1])
+
+
+def test_timeline_legend_is_beside_the_bars(tmp_path: pathlib.Path) -> None:
+    trace = _kineto_trace(tmp_path / "t.json")
+    report = cta.analyze(trace, cache_dir=tmp_path / "cache")
+    chart, resolved = plots.build_chart(context.DataContext(report), "timeline")
+
+    fig = plots.render_chart(chart, resolved, tmp_path / "t.png")
+
+    fig.canvas.draw()
+    legend = fig.axes[0].get_legend()
+    assert legend is not None
+    assert legend.get_window_extent().x0 >= fig.axes[0].get_window_extent().x1
+    plt.close(fig)
 
 
 def test_step_trace_flags_drifting_run(tmp_path: pathlib.Path) -> None:

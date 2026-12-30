@@ -22,6 +22,9 @@ from cta.adapters import common
 MANIFEST_NAME = "cta_profile.json"
 SCHEMA_VERSION = 1
 
+# Totals per function name, without a rank column.
+_SUMMARY_TABLES = ("runtime", "osrt")
+
 _TABLE_NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 
@@ -59,7 +62,13 @@ def _load_manifest(path: pathlib.Path) -> dict[str, Any]:
 def _resolve_table_path(
     manifest_path: pathlib.Path, table_name: str, entry: Any
 ) -> pathlib.Path:
-    """Resolves a table entry inside a manifest to an existing Parquet path."""
+    """Resolves a table entry of a manifest to an existing file of its bundle.
+
+    Raises:
+        FileNotFoundError: The file does not exist.
+        ValueError: The entry is malformed or leads out of the bundle, also
+            through a symbolic link.
+    """
     if isinstance(entry, str):
         rel_path = entry
     elif isinstance(entry, dict) and isinstance(entry.get("path"), str):
@@ -68,7 +77,13 @@ def _resolve_table_path(
         raise ValueError(
             f"Malformed table entry '{table_name}' in '{manifest_path}'."
         )
-    resolved = (manifest_path.parent / rel_path).resolve()
+    bundle_dir = manifest_path.parent.resolve()
+    resolved = (bundle_dir / rel_path).resolve()
+    if not resolved.is_relative_to(bundle_dir):
+        raise ValueError(
+            f"Malformed CTA profile manifest '{manifest_path}': table "
+            f"'{table_name}' is outside the bundle: {rel_path!r}"
+        )
     if not resolved.is_file():
         raise FileNotFoundError(
             f"Table '{table_name}' referenced by '{manifest_path}' not found: "
@@ -77,7 +92,7 @@ def _resolve_table_path(
     return resolved
 
 
-@plugins.register_adapter("cta", version="1.1")
+@plugins.register_adapter("cta", version="1.2")
 class CtaBundleAdapter:
     """Reads canonical CTA Parquet bundles (``cta_profile.json``).
 
@@ -87,7 +102,7 @@ class CtaBundleAdapter:
     """
 
     format_name = "cta"
-    version = "1.1"
+    version = "1.2"
 
     def detect(self, path: pathlib.Path) -> bool:
         """Returns whether ``path`` is a canonical CTA profile manifest.
@@ -120,7 +135,8 @@ class CtaBundleAdapter:
 
         Raises:
             FileNotFoundError: A referenced Parquet table does not exist.
-            ValueError: A manifest file is malformed.
+            ValueError: A manifest file is malformed, or lists a table outside
+                its bundle.
         """
         paths: list[pathlib.Path] = []
         for manifest_path in sorted(artifact.paths):
@@ -139,7 +155,8 @@ class CtaBundleAdapter:
         For a single manifest, each table Parquet file is copied into
         ``out_dir`` so the original bundle directory is never mutated or moved
         by the cache store. For multiple manifests (e.g. multi-shard globs),
-        tables with the same name are concatenated.
+        tables with the same name are concatenated, and the ``runtime`` and
+        ``osrt`` summaries are summed by function name.
 
         Args:
             artifact: The CTA bundle manifest artifact to read.
@@ -150,7 +167,8 @@ class CtaBundleAdapter:
 
         Raises:
             FileNotFoundError: A referenced Parquet table does not exist.
-            ValueError: A manifest file is malformed.
+            ValueError: A manifest file is malformed, or lists a table outside
+                its bundle.
         """
         out_dir.mkdir(parents=True, exist_ok=True)
         paths = sorted(artifact.paths)
@@ -181,4 +199,11 @@ class CtaBundleAdapter:
             )
             for table_name, frames in frames_by_table.items()
         }
+        for table_name in _SUMMARY_TABLES:
+            if table_name in merged:
+                merged[table_name] = (
+                    merged[table_name]
+                    .group_by("name", maintain_order=True)
+                    .agg(pl.col("duration_ns", "calls").sum())
+                )
         return common.write_tables(out_dir, merged)

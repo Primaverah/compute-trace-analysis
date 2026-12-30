@@ -45,6 +45,8 @@ htmlcov/
 cta_profiles/
 /reports/
 /figures/
+/examples/*/figures/
+/examples/*/out/
 tests/data_real/
 scripts/*
 !scripts/e2e/

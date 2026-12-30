@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Comparing manifest groups with the same label could fail with a Polars traceback. The comparison now stops before ingesting traces and names the duplicate label and the groups that use it. Manifests that ran only aspects without this problem, such as `latency` or `overlap`, also need distinct labels now (#154).
+
 - A quoted `"false"` in a YAML or TOML manifest previously turned on `allow_missing_gates`, allowing a misspelled gate metric to pass. The option now requires a boolean, and a null value still means false (#151).
 
 ## 0.2.0 - 2026-12-30

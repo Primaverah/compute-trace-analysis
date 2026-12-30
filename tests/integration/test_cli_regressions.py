@@ -55,6 +55,26 @@ def chakra_pair(tmp_path_factory: pytest.TempPathFactory) -> ChakraPair:
     return baseline_dir, candidate_dir, root / "cache"
 
 
+def test_manifest_rejects_duplicate_group_labels(
+    chakra_pair: ChakraPair, tmp_path: pathlib.Path
+) -> None:
+    baseline, candidate, cache_dir = chakra_pair
+    manifest = tmp_path / "sweep.yaml"
+    manifest.write_text(
+        "groups:\n"
+        f"  - {{id: a, label: shared, path: {json.dumps(str(baseline))}}}\n"
+        f"  - {{id: b, label: shared, path: {json.dumps(str(candidate))}}}\n"
+    )
+
+    result = cli_runner.invoke(
+        cli_app.app,
+        ["compare", "--manifest", str(manifest), "--cache-dir", str(cache_dir)],
+    )
+
+    assert result.exit_code == 2
+    assert "labels must be unique: 'shared' is used by a, b" in result.output
+
+
 def test_parse_gate_spec_rejects_non_numeric() -> None:
     with pytest.raises(ValueError, match="not a number"):
         gating.parse_gate_spec("p99:abc%")
@@ -110,7 +130,7 @@ def test_version_and_module_entry() -> None:
 
 
 def test_version_single_sourced() -> None:
-    repo_root = pathlib.Path(cta.__file__).resolve().parents[2]
+    repo_root = pathlib.Path(__file__).resolve().parents[2]
     pyproject = (repo_root / "pyproject.toml").read_text()
     assert 'dynamic = ["version"]' in pyproject
     citation = (repo_root / "CITATION.cff").read_text()

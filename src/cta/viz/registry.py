@@ -224,6 +224,7 @@ def register_plot(
                 exported,
             ),
             aliases=aliases,
+            module=builder.__module__,
         )
         return builder
 
@@ -233,8 +234,9 @@ def register_plot(
 def get_kind(name: str) -> PlotKind:
     """Looks up a plot kind by name or alias, ignoring case.
 
-    Imports only the target built-in plot module when possible, falling back
-    to full registry discovery for plugins or error suggestions.
+    Imports only the target built-in plot module and the plugins when possible,
+    falling back to full registry discovery for other kinds or error
+    suggestions.
 
     Args:
         name: Kind name or alias.
@@ -247,14 +249,12 @@ def get_kind(name: str) -> PlotKind:
             the closest match.
     """
     key = name.lower()
-    # Fast lazy path: resolve already-registered or known built-in kinds
-    # without importing every plot module.
-    canonical = PLOT_KINDS._aliases.get(key, key)
-    if canonical in PLOT_KINDS._items:
-        return PLOT_KINDS._items[canonical]
+    # Fast lazy path: resolve known built-in kinds, or the plugins that replace
+    # them, without importing every plot module.
     module_name = _BUILTIN_KIND_MODULES.get(key)
     if module_name is not None:
         importlib.import_module(module_name)
+        plugins.load_entry_points()
         canonical = PLOT_KINDS._aliases.get(key, key)
         if canonical in PLOT_KINDS._items:
             return PLOT_KINDS._items[canonical]

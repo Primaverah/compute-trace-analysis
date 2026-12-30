@@ -396,6 +396,213 @@ def test_rows_follow_the_rules_of_the_python_reader(
     assert sorted(nodes["rank"].unique().to_list()) == [1, 10]
 
 
+def _read_node(
+    tmp_path: pathlib.Path, node_type: int, *attrs: synth_chakra.AttrSpec
+) -> dict[str, Any]:
+    """Reads one node from the file of rank 3."""
+    return _read_spec(tmp_path, _node(7, "n", node_type, attrs=attrs))
+
+
+def _read_spec(
+    tmp_path: pathlib.Path, spec: synth_chakra.NodeSpec
+) -> dict[str, Any]:
+    path = write_et(tmp_path / "t.rank3.et", [spec])
+    columns = _parser.read_chakra([str(path)], [3], 1)
+    row = {
+        name: values[0].item()
+        for name, values in columns.items()
+        if isinstance(values, np.ndarray) and len(values)
+    }
+    return row | {"pg_name": columns["pg_names"][row["pg_name"]]}
+
+
+@pytest.mark.parametrize(
+    ("text", "size"),
+    [
+        ("0", 0),
+        ("0" * 40 + "7", 7),
+        (str(2**63 - 1), 2**63 - 1),
+        (str(2**63), 2**63),
+        (str(2**64 - 1), 2**64 - 1),
+        ("-5", 0),
+        ("-" + "9" * 25, 0),
+    ],
+)
+def test_a_size_given_as_text_is_read_exactly(
+    tmp_path: pathlib.Path, text: str, size: int
+) -> None:
+    node = _read_node(
+        tmp_path,
+        synth_chakra.COMM_COLL_NODE,
+        _attr("comm_size", string_val=text),
+        _attr("tensor_size", int32_val=500),
+        _attr("num_ops", bytes_val=text.encode()),
+    )
+    assert (node["size_bytes"], node["num_ops"]) == (size, size)
+
+
+NOT_NUMBERS: list[dict[str, Any]] = [
+    *(
+        {"string_val": text}
+        for text in (
+            *("", "-", "+", "--1", "abc", "0x10", "42.0", "4 2"),
+            *(" 42", "42 ", "+42", "42\0", "42\0junk", "9" * 25 + "x"),
+        )
+    ),
+    {"bytes_val": b"\xff\xfe"},
+    {"double_val": float("nan")},
+    {"double_val": float("inf")},
+    {"float_val": float("-inf")},
+    {},
+]
+
+
+@pytest.mark.parametrize("value", NOT_NUMBERS, ids=repr)
+def test_an_attribute_that_is_not_a_number_counts_as_missing(
+    tmp_path: pathlib.Path, value: dict[str, Any]
+) -> None:
+    bad = [
+        _attr(name, **value)
+        for name in ("comm_size", "comm_src", "comm_dst", "comm_tag", "num_ops")
+    ]
+    size = _attr("tensor_size", int32_val=500)
+    send = _read_node(tmp_path, synth_chakra.COMM_SEND_NODE, size, *bad)
+    recv = _read_node(tmp_path, synth_chakra.COMM_RECV_NODE, *bad)
+
+    assert send["size_bytes"] == 500
+    assert (send["src_rank"], send["dst_rank"]) == (3, -1)
+    assert (recv["src_rank"], recv["dst_rank"]) == (-1, 3)
+    assert (send["message_tag"], send["num_ops"]) == (0, 0)
+
+
+@pytest.mark.parametrize("value", NOT_NUMBERS, ids=repr)
+def test_a_repeat_that_is_not_a_number_keeps_the_earlier_value(
+    tmp_path: pathlib.Path, value: dict[str, Any]
+) -> None:
+    node = _read_node(
+        tmp_path,
+        synth_chakra.COMM_SEND_NODE,
+        _attr("comm_size", int32_val=100),
+        _attr("comm_dst", int32_val=2),
+        _attr("comm_size", **value),
+        _attr("comm_dst", **value),
+    )
+    assert (node["size_bytes"], node["dst_rank"]) == (100, 2)
+
+
+TOO_BIG: list[dict[str, Any]] = [
+    {"string_val": str(2**64)},
+    {"string_val": "9" * 40},
+    {"bytes_val": str(2**64).encode()},
+    {"double_val": 2.0**64},
+    {"float_val": 1e30},
+]
+
+
+@pytest.mark.parametrize("value", TOO_BIG, ids=repr)
+@pytest.mark.parametrize("name", ["comm_size", "tensor_size", "num_ops"])
+def test_a_size_or_count_that_does_not_fit_in_64_bits_is_refused(
+    tmp_path: pathlib.Path, name: str, value: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError, match=rf"rank3\.et: {name} of node 7 "):
+        _read_node(tmp_path, synth_chakra.COMM_COLL_NODE, _attr(name, **value))
+
+
+@pytest.mark.parametrize("value", TOO_BIG, ids=repr)
+def test_a_number_that_does_not_fit_is_ignored_where_it_is_not_used(
+    tmp_path: pathlib.Path, value: dict[str, Any]
+) -> None:
+    node = _read_node(
+        tmp_path,
+        synth_chakra.COMM_COLL_NODE,
+        _attr("unique_id", **value),
+        _attr("comm_size", **value),
+        _attr("comm_size", int32_val=8),
+        _attr("tensor_size", **value),
+    )
+    assert node["size_bytes"] == 8
+
+
+@pytest.mark.parametrize("value", TOO_BIG, ids=repr)
+def test_a_rank_or_tag_that_does_not_fit_is_capped(
+    tmp_path: pathlib.Path, value: dict[str, Any]
+) -> None:
+    node = _read_node(
+        tmp_path,
+        synth_chakra.COMM_SEND_NODE,
+        _attr("comm_dst", **value),
+        _attr("comm_tag", **value),
+        _attr("comm_src", string_val="-" + "9" * 25),
+    )
+    assert (node["dst_rank"], node["message_tag"]) == (2**31 - 1, 2**32 - 1)
+    assert node["src_rank"] == -(2**31)
+
+
+def test_a_double_size_above_the_int64_range_is_read(
+    tmp_path: pathlib.Path,
+) -> None:
+    node = _read_node(
+        tmp_path,
+        synth_chakra.COMM_COLL_NODE,
+        _attr("comm_size", double_val=1e19),
+    )
+    assert node["size_bytes"] == 10**19
+
+
+@pytest.mark.parametrize(
+    ("value", "name"),
+    [
+        ({"string_val": "9" * 25}, "9" * 25),
+        ({"bytes_val": b"group"}, "group"),
+        ({"int64_val": -4}, "-4"),
+        ({"double_val": float("nan")}, ""),
+        ({}, ""),
+    ],
+    ids=repr,
+)
+def test_a_group_name_is_text_or_a_number(
+    tmp_path: pathlib.Path, value: dict[str, Any], name: str
+) -> None:
+    node = _read_node(
+        tmp_path, synth_chakra.COMM_COLL_NODE, _attr("pg_name", **value)
+    )
+    assert node["pg_name"] == name
+
+
+def test_the_longest_duration_that_fits_is_read(tmp_path: pathlib.Path) -> None:
+    longest = (2**64 - 1) // 1000
+    spec = _node(7, "n", synth_chakra.COMP_NODE, duration_micros=longest)
+    assert _read_spec(tmp_path, spec)["duration_ns"] == longest * 1000
+
+
+@pytest.mark.parametrize("micros", [(2**64 - 1) // 1000 + 1, 2**64 - 1])
+def test_a_duration_that_does_not_fit_in_nanoseconds_is_refused(
+    tmp_path: pathlib.Path, micros: int
+) -> None:
+    spec = _node(7, "n", synth_chakra.COMP_NODE, duration_micros=micros)
+    with pytest.raises(ValueError, match="nanoseconds of node 7 "):
+        _read_spec(tmp_path, spec)
+
+
+@pytest.mark.parametrize(
+    ("count", "read"),
+    [(2**32 - 1, 2**32 - 1), (2**32 + 1, 1), (2**52 + 1, 1), (2**55 + 3, 3)],
+)
+def test_page_and_sector_counts_are_32_bit(
+    tmp_path: pathlib.Path, count: int, read: int
+) -> None:
+    pages = synth_chakra.StorageSpec(page_nr_pages=count)
+    sectors = synth_chakra.StorageSpec(block_nr_sectors=count)
+    sizes = [
+        _read_spec(
+            tmp_path,
+            _node(7, "n", synth_chakra.STORAGE_NODE, storage=storage),
+        )["size_bytes"]
+        for storage in (pages, sectors)
+    ]
+    assert sizes == [read * 4096, read * 512]
+
+
 def test_data_dependencies_come_before_control_dependencies(
     tmp_path: pathlib.Path,
 ) -> None:

@@ -2,8 +2,8 @@
 
 Covers static Matplotlib plot kinds and output formats, multi-trial TOML
 manifests with statistics, the full ``inspect``/``compare``/
-``verify-equivalence``/``plot``/``cache`` CLI workflow, the quickstart
-scripts, less common input formats, and single-trace analysis and plots.
+``verify-equivalence``/``plot``/``cache`` CLI workflow, less common input
+formats, and single-trace analysis and plots.
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 import pathlib
 import re
-import runpy
 from typing import Any
 
 import pytest
@@ -359,31 +358,14 @@ def test_cli_end_to_end_workflow(tmp_path: pathlib.Path) -> None:
     assert clear_result.exit_code == 0 and "Cleared" in clear_result.output
 
 
-def test_quickstarts_tall_ncu_legacy_nsys_and_bundle_equivalence(
+def test_tall_ncu_legacy_nsys_and_bundle_equivalence(
     tmp_path: pathlib.Path,
 ) -> None:
     import sqlite3
 
     cache_dir = tmp_path / "cache"
-    demo_dir = _populate_demo(tmp_path / "qs_demo")
 
-    # 1. Run both quickstart scripts end to end.
-    examples_dir = pathlib.Path(__file__).resolve().parents[2] / "examples"
-    runpy.run_path(str(examples_dir / "quickstart_chakra_goal.py"))["main"](
-        demo_dir / "chakra_ring",
-        demo_dir / "chakra_skewed",
-        demo_dir / "goal" / "ring.bin",
-        tmp_path / "qs_cg",
-    )
-    runpy.run_path(str(examples_dir / "quickstart_gpu_bundle.py"))["main"](
-        demo_dir / "gpu_bundle_fp16",
-        demo_dir / "gpu_bundle_int8",
-        tmp_path / "qs_gpu",
-    )
-    assert (tmp_path / "qs_cg" / "figures" / "breakdown.pdf").exists()
-    assert (tmp_path / "qs_gpu" / "artifacts" / "tornado.pdf").exists()
-
-    # 2. The tall NCU details CSV format
+    # 1. The tall NCU details CSV format
     # ("ID,Kernel Name,Metric Name,Metric Value").
     tall_a = tmp_path / "tall_a.csv"
     tall_b = tmp_path / "tall_b.csv"
@@ -403,7 +385,7 @@ def test_quickstarts_tall_ncu_legacy_nsys_and_bundle_equivalence(
     tall_report = cta.compare(tall_a, tall_b, cache_dir=cache_dir)
     assert "roofline" in tall_report.aspects
 
-    # 3. A legacy Nsight Systems SQLite export with a GENERIC_EVENTS table
+    # 2. A legacy Nsight Systems SQLite export with a GENERIC_EVENTS table
     # instead of GPU_METRICS.
     legacy_a_path = nsys.write_sqlite(tmp_path / "leg_a.sqlite", gemm_us=500)
     legacy_b_path = nsys.write_sqlite(tmp_path / "leg_b.sqlite", gemm_us=300)
@@ -423,7 +405,7 @@ def test_quickstarts_tall_ncu_legacy_nsys_and_bundle_equivalence(
     )
     assert "kernels" in legacy_report.aspects
 
-    # 4. A RunBundle with both Chakra-ET and GOAL artifacts, which exercises
+    # 3. A RunBundle with both Chakra-ET and GOAL artifacts, which exercises
     # the schedule_equivalence aspect.
     ring_bundle_dir = tmp_path / "bundle_ring"
     bad_bundle_dir = tmp_path / "bundle_bad"

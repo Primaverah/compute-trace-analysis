@@ -2,7 +2,7 @@
 
 A :class:`Registry` holds the plugins of one kind under their names. It
 imports its built-in modules, and then every module of the ``cta.plugins``
-entry-point group, the first time it is used, so callers never load anything
+entry-point group, the first time it is read, so callers never load anything
 by hand. Built-in and third-party plugins register the same way, with the
 ``register_adapter`` and ``register_aspect`` class decorators (and
 ``cta.viz.registry.register_plot`` for plot kinds) run at import time.
@@ -10,11 +10,13 @@ by hand. Built-in and third-party plugins register the same way, with the
 
 from __future__ import annotations
 
+import collections
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 import difflib
 import importlib
 from importlib import metadata
 import pathlib
+import threading
 from typing import Protocol, TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
@@ -28,24 +30,32 @@ TAspect = TypeVar("TAspect", bound=type)
 TProfiler = TypeVar("TProfiler", bound=type)
 
 _entry_points_loaded = False
+_loading = threading.local()
 
 
 def load_entry_points() -> None:
     """Imports every ``cta.plugins`` entry point, once per process."""
     global _entry_points_loaded
-    if _entry_points_loaded:
+    # A plugin that reads a registry during its import sees what is there.
+    if _entry_points_loaded or getattr(_loading, "active", False):
         return
-    _entry_points_loaded = True
-    for entry_point in metadata.entry_points(group=ENTRY_POINT_GROUP):
-        entry_point.load()
+    _loading.active = True
+    try:
+        for entry_point in metadata.entry_points(group=ENTRY_POINT_GROUP):
+            entry_point.load()
+        _entry_points_loaded = True
+    finally:
+        _loading.active = False
 
 
 class Registry(Mapping[str, T]):
-    """Plugins of one kind, keyed by name, in registration order.
+    """Plugins of one kind, keyed by name, built-in ones first.
 
-    Reading the registry (lookup, iteration, ``len``) or registering into it
-    first loads the built-in modules and the entry points. Registering a name
-    again replaces the earlier plugin, so a plugin can override a built-in.
+    Reading the registry (lookup, iteration, ``len``) first loads the built-in
+    modules and the entry points. Registering only records the plugin, since it
+    happens while a module is being imported. A plugin replaces a built-in of
+    the same name and takes its position, whichever is imported first.
+    Otherwise, registering a name again replaces the earlier plugin.
 
     Attributes:
         kind: What the registry holds, for error messages (``"adapter"``).
@@ -61,33 +71,39 @@ class Registry(Mapping[str, T]):
         """
         self.kind = kind
         self._builtins = tuple(builtins)
-        self._items: dict[str, T] = {}
-        self._aliases: dict[str, str] = {}
         self._loaded = False
+        # Plugins (0) are searched first but keep the place of their built-in.
+        self._layers = {
+            module: layer
+            for layer, module in enumerate(reversed(self._builtins), start=1)
+        }
+        self._items: collections.ChainMap[str, T] = collections.ChainMap(
+            {}, *({} for _ in self._layers)
+        )
+        self._aliases: collections.ChainMap[str, str] = collections.ChainMap(
+            {}, *({} for _ in self._layers)
+        )
 
     def load(self) -> None:
-        """Imports the built-in modules, then the entry points, once."""
-        if self._loaded:
-            return
-        # Set first: the imported modules register into this registry.
-        self._loaded = True
-        pre_existing = list(self._items.items())
-        self._items.clear()
-        for module_name in self._builtins:
-            before = len(self._items)
-            mod = importlib.import_module(module_name)
-            if len(self._items) == before:
-                # Module was already imported (or mid-import); place its
-                # plugins in their canonical built-in position.
-                for name, item in pre_existing:
-                    if getattr(item, "__module__", None) == mod.__name__:
-                        self._items[name] = item
-        for name, item in pre_existing:
-            self._items.setdefault(name, item)
+        """Imports the built-in modules, then the entry points, once.
+
+        No lock is held here: a thread that needs a module another thread is
+        importing waits for it in the import system, which also retries an
+        import that failed.
+        """
+        if not self._loaded:
+            for module_name in self._builtins:
+                importlib.import_module(module_name)
+            self._loaded = True
         load_entry_points()
 
     def register(
-        self, name: str, item: T, *, aliases: Iterable[str] = ()
+        self,
+        name: str,
+        item: T,
+        *,
+        aliases: Iterable[str] = (),
+        module: str | None = None,
     ) -> None:
         """Adds a plugin under a name and optional aliases.
 
@@ -95,16 +111,15 @@ class Registry(Mapping[str, T]):
             name: Name of the plugin.
             item: The plugin.
             aliases: Other names that resolve to ``name``.
+            module: Module the plugin comes from, which decides whether it is
+                a built-in. Defaults to the ``__module__`` of ``item``.
         """
-        if not self._loaded:
-            self._items[name] = item
-            for alias in aliases:
-                self._aliases[alias] = name
-            self.load()
-            return
-        self._items[name] = item
+        source = module or getattr(item, "__module__", "")
+        # Once loaded, registering a built-in again undoes an override.
+        layer = 0 if self._loaded else self._layers.get(source, 0)
+        self._items.maps[layer][name] = item
         for alias in aliases:
-            self._aliases[alias] = name
+            self._aliases.maps[layer][alias] = name
 
     def resolve(self, name: str) -> str:
         """Returns the plugin name an alias stands for (or ``name`` itself).

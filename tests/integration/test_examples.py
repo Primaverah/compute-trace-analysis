@@ -80,3 +80,24 @@ def test_resnet_example_shows_layers_and_runs_from_its_manifest(
     ] == pytest.approx(1.92 / 0.61)
     assert result.exit_code == 0, result.output
     assert "FP32 vs FP16" in result.output
+
+
+def test_chakra_goal_example_differs_only_in_who_sends_to_whom(
+    tmp_path: pathlib.Path,
+) -> None:
+    report = _run("chakra_goal/compare_schedules.py", tmp_path)
+
+    for ring in ("0123", "0213"):
+        assert cta.verify_chakra_goal_equivalence(
+            tmp_path / "chakra",
+            tmp_path / f"ring_{ring}.goal",
+            cache_dir=tmp_path / "cache",
+        ).equivalent
+    links = report.to_polars("traffic_matrix", table="links")
+    used = {
+        label: set(links.filter(pl.col(label) > 0)["link"])
+        for label in ("Chakra", "GOAL ring 0-1-2-3", "GOAL ring 0-2-1-3")
+    }
+    assert used["Chakra"] == {"0->1", "1->2", "2->3", "3->0"}
+    assert used["GOAL ring 0-1-2-3"] == used["Chakra"]
+    assert used["GOAL ring 0-2-1-3"] == {"0->2", "2->1", "1->3", "3->0"}

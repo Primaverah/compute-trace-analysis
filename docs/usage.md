@@ -90,7 +90,7 @@ CTA can only split a run into steps if your script marks them: `ProfilerStep#N` 
 cta verify-equivalence trace_a trace_b
 ```
 
-This compares the traffic and the dependency graph, for example of a Chakra trace and the GOAL schedule made from it.
+This checks a GOAL schedule against the Chakra trace it was made from: the number of ranks, the compute time and the bytes sent. These are totals, so also [plot who sends to whom](../examples/chakra_goal/README.md).
 
 ## Python
 

@@ -20,66 +20,13 @@ The build reads optional environment variables `CTA_BUILD_JOBS` and `CTA_BUILD_D
 
 ## Use
 
-Command line:
-
 ```bash
-cta profile cprofile -o runs/v1 -- python train.py     # profile & convert into a CTA RunBundle
-cta inspect path/to/trace                              # show what CTA found in a trace or directory
-cta analyze path/to/trace --warmup-steps 2
-cta compare baseline.json.gz candidate.json.gz --labels Baseline,Candidate --warmup-steps 1
-cta compare a b --aspects network,kernels              # pick aspects; `cta list` shows them
-cta compare a b --gate "mean_step_ms:+5%"              # exit code 2 if a candidate regresses by more than 5%
-cta verify-equivalence trace_a trace_b                 # check traffic/DAG equivalence across formats
-cta plot path/to/trace --kind breakdown --format svg   # render static Matplotlib figures (needs `.[viz]`)
+cta profile cprofile -o runs/v1 -- python train.py     # record a run
+cta compare baseline.json.gz candidate.json.gz         # compare two runs
+cta plot baseline.json.gz candidate.json.gz            # draw them (needs `.[viz]`)
 ```
 
-A gate's number is how much worse a metric may get, and its sign is ignored. "Worse" follows the metric: `throughput_per_s:10%` fails when throughput drops by more than 10%, and `mean_step_ms:10%` when steps get more than 10% slower. With several candidates, each one is checked against the baseline. A percent change can't be measured when a group has no values for the metric, or when the baseline is 0 and the candidate isn't; a gate on such a metric is an error, and `--allow-missing-gates` skips it.
-
-`cta compare` can also estimate what a failed gate costs per month. CTA doesn't look up prices, so you give it yours:
-
-```bash
-cta compare a.json b.json --gate "mean_step_ms:5%" --warmup-steps 1 \
-    --cost-per-gpu-hour 2.50 --gpus 64 --hours-per-month 720
-```
-
-```
-✗ Gate failed on 'mean_step_ms' (latency, b): regressed by 8.00%, more than the allowed 5.00%
-  Estimated cost: +$9,216/month if the same work is still done (+8.00% run time × 64 GPUs × 720 h × $2.50; 10 steps, 1 warm-up step skipped, 1 run each)
-```
-
-The hours are per GPU, so 720 is a whole 30-day month. `--currency EUR` changes the label and converts nothing. The estimate is in the terminal, Markdown and JSON reports. A manifest takes the same names under `config`, as in `cost: {cost_per_gpu_hour: 2.50, gpus: 64, hours_per_month: 720}`, and options on the command line replace or complete them. In Python, pass `cost=cta.CostInputs(cost_per_gpu_hour=2.50, gpus=64, hours_per_month=720)` to `cta.compare`.
-
-Before you rely on the amount:
-
-- It is only as good as the steps it was measured on. Start-up time counts as run time unless `--warmup-steps` skips it, and in a short capture it can be most of the amount. The number of steps is the average per run and rank. A run with no more steps than `--warmup-steps` has none skipped, and the line shows that.
-- It assumes that a step does the same work in every run. With a larger batch, steps take longer and look like a slowdown.
-- It covers the whole regression, including the part the gate allows.
-- Only `mean_step_ms` and `throughput_per_s` get an amount, because the other metrics don't follow the time of the whole run. Throughput also counts the time between steps, so gate it to catch stalls there. Both measure the same slowdown, so don't add their amounts.
-- If two groups with at least two runs each are compared and the change is not significant, there is no amount, but the gate still fails. With a single run on either side, or with three or more groups, nothing checks whether the change is noise.
-
-With several GPUs, profile the launcher with nsys, or give each rank its own bundle and analyze the folder that holds them:
-
-```bash
-cta profile nsys -o runs/ddp -- torchrun --nproc_per_node 2 train.py
-torchrun --nproc_per_node 2 --no-python bash -c 'cta profile kineto -o "runs/ddp/rank$RANK" -- python train.py'
-```
-
-From the command line, Kineto and nsys can only split a run into steps if the script names them: `ProfilerStep#N` ranges for Kineto, NVTX ranges such as `step_3` for nsys.
-
-Add `--out-dir DIR --export markdown,csv,json,pdf` to write reports, and `--format json` to print one. `cta --help` and `cta <command> --help` list everything else.
-
-Python:
-
-```python
-import cta
-
-report = cta.compare("baseline.json.gz", "candidate.json.gz",
-                     labels=["Baseline", "Candidate"], warmup_steps=1)
-df = report.to_polars("kernels", table="by_family")
-report.plot(kind="tornado", path="kernel_tornado.pdf")
-```
-
-`cta.analyze(path)` takes a single trace. To capture and convert directly into a CTA `RunBundle`, use `with cta.profile("cprofile", out_dir="runs/v1") as prof:` or `cta.profile_command("nsys", ["python", "train.py"], out_dir="runs/gpu")`.
+[Using CTA](docs/usage.md) covers gates, cost estimates, several GPUs, reports and the Python API.
 
 ## Extending
 

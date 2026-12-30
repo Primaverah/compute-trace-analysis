@@ -1,4 +1,4 @@
-"""Kernel-level hotspot plot kind: top-K contributors and deltas."""
+"""Hotspot plot kind: top-K contributors and deltas."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ _TOPK_SOURCES = (
     ("collectives", "by_comm_type", "comm_type", "MB"),
     ("os_runtime", "by_syscall", "name", "ms"),
     ("roofline", "by_kernel", "canonical_name", "us"),
+    ("cpu", "by_function", "name", "ms"),
 )
 
 # Key column of the kernels tables other than by_kernel.
@@ -40,7 +41,7 @@ _KERNEL_DIFF_KEY_BY_TABLE = {"by_family": "op_family", "by_scope": "scope"}
             "str", None, "Table of kernels, e.g. by_kernel or by_scope."
         ),
     },
-    needs="a per-entity report table (kernels, layer_fusion, ...)",
+    needs="a per-entity report table (kernels, layer_fusion, cpu, ...)",
 )
 def topk(ctx: context.DataContext, options: dict[str, Any]) -> ir.Chart:
     """Plots the top-K entities by time (one group) or by delta (two groups).

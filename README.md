@@ -1,41 +1,38 @@
 # CTA: compute-trace-analysis
 
-CTA analyses and compares performance traces from distributed AI/HPC runs, GPU profilers, inference engines and edge power telemetry. It reads the trace formats below, caches them as Parquet, and compares two or more runs (latency, kernels, compute/communication overlap, critical path, network APIs, energy).
+CTA compares performance traces and shows what changed between two runs.
 
-Supported inputs: Chakra `.et` / host `.json`, GOAL `.goal` / `.bin`, Nsight Systems (`.sqlite`, `.nsys-rep`), PyTorch Kineto (`.json`, `.json.gz`), Nsight Compute (`.csv`, `.ncu-rep`), TensorRT `trtexec` JSON, Jetson `jtop` JSON, and JAX/XProf (`.trace.json.gz`, `.xplane.pb`, `.pftrace`). Run `cta list` to see every registered trace format, comparison aspect, export format and plot kind, plugins included.
+![One GPT-2 training step at two batch sizes](examples/gpt2_batch_size/plot.png)
+
+*One step of GPT-2 training. After computing, the GPU waits for the last gradients, for about as long with the small batch as with the large one. The traces are generated from the times of real runs, see [the example](examples/gpt2_batch_size/README.md).*
 
 ## Install
 
-Linux or macOS with Python 3.12 or newer and a standard C compiler.
+You need Linux or macOS, Python 3.12 or newer, and a C compiler.
 
 ```bash
 git clone https://github.com/cabhinaba3/compute-trace-analysis.git
 cd compute-trace-analysis
-pip install -e .
+pip install -e ".[viz]"
 ```
-
-Optional extras: `.[viz]` (static Matplotlib PDF/SVG/PNG figures), `.[ncu]` (for `.ncu-rep` binary reports), `.[jax]` (upstream `xprof` tools), `.[all]`, and `.[dev]` for contributing.
-
-The build reads optional environment variables `CTA_BUILD_JOBS` and `CTA_BUILD_DIR`, documented at the top of `hatch_build.py`.
 
 ## Use
 
 ```bash
-cta profile cprofile -o runs/v1 -- python train.py     # record a run
-cta compare baseline.json.gz candidate.json.gz         # compare two runs
-cta plot baseline.json.gz candidate.json.gz            # draw them (needs `.[viz]`)
+cta profile cprofile -o runs/v1 -- python train.py    # record a run, or use traces you have
+cta compare runs/v1 runs/v2                           # compare two runs
+cta plot runs/v1 runs/v2 --kind topk                  # plot what changed
 ```
 
-[Using CTA](docs/usage.md) covers gates, cost estimates, several GPUs, reports and the Python API.
+CTA reads traces from PyTorch (Kineto), Nsight Systems, Nsight Compute, JAX, TensorRT, Chakra, GOAL and Jetson (jtop).
 
-## Extending
+## Read more
 
-You can [add your own](docs/extending.md) trace formats, profilers, comparisons, plots and export formats.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+- [Examples](examples/README.md)
+- [Using CTA](docs/usage.md): plots, gates for CI, several GPUs, Python
+- [Adding your own formats and plots](docs/extending.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## License
 
-GNU General Public License v2.0. See [LICENSE](LICENSE) and [CITATION.cff](CITATION.cff).
+[GPL-2.0](LICENSE). To cite CTA, see [CITATION.cff](CITATION.cff).

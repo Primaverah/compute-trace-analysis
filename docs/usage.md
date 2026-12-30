@@ -10,6 +10,21 @@ cta profile cprofile -o runs/v1 -- python train.py
 
 This runs the command under a profiler and saves the result in a folder that every other command can read. `cta list` shows the other profilers, such as `nsys`, `kineto` and `tensorrt`. You can also skip this and give CTA traces you already have.
 
+## Trace formats
+
+| Tool | Files |
+| --- | --- |
+| PyTorch Kineto | `.json`, `.json.gz` |
+| Nsight Systems | `.sqlite`, `.nsys-rep` |
+| Nsight Compute | `.csv`, `.ncu-rep` (needs the `ncu` extra) |
+| JAX / XProf | `.trace.json.gz`, `.xplane.pb`, `.pftrace` |
+| TensorRT `trtexec` | the JSON exports |
+| Chakra | `.et`, host trace `.json` |
+| GOAL | `.goal`, `.bin` |
+| Jetson `jtop` | `.json` |
+
+Install an extra with, for example, `pip install -e ".[ncu]"`. The others are `viz` for plots and `jax` for the upstream `xprof` tools.
+
 ## Look at one run
 
 ```bash

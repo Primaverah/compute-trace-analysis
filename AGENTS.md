@@ -1,6 +1,6 @@
 # Notes for coding agents
 
-CTA reads GPU profiler and distributed-run traces, caches them as Parquet and compares runs. The README covers install, use and the source layout. This file lists what an agent working in the repo also needs to know.
+CTA reads GPU profiler and distributed-run traces, caches them as Parquet and compares runs. The README covers install and first use, `docs/usage.md` the rest, and `CONTRIBUTING.md` the source layout. This file lists what an agent working in the repo also needs to know.
 
 ## Setup
 

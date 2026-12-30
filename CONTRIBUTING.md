@@ -63,7 +63,7 @@ examples/              small comparisons to start from
 
 ## Release a version
 
-1. In a pull request to `main`, set the version in `src/cta/__init__.py`, `CITATION.cff` and `codemeta.json`, and rename "Unreleased" in `CHANGELOG.md` to the version and date.
+1. In a pull request to `main`, set the version in `src/cta/__init__.py`, `CITATION.cff` and `codemeta.json`, and put a heading with the version and date below "Unreleased" in `CHANGELOG.md`.
 2. Open a pull request from `main` to `release` and merge it once the checks pass.
 
 `.github/workflows/release.yml` then builds and tests the packages, uploads them to PyPI, tags the commit and creates the GitHub release from the changelog. If a job fails, use "Re-run failed jobs". A version that already has a tag is not published again.

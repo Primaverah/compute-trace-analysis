@@ -24,7 +24,7 @@ cta compare baseline.json.gz candidate.json.gz --labels Baseline,Candidate --war
 cta compare a b --aspects network,kernels
 ```
 
-The first run is the baseline. You can give several candidates, or list everything in a YAML or TOML manifest and pass it with `--manifest`.
+The first run is the baseline. You can give several candidates, or list everything in a [manifest](../examples/resnet50_precision/README.md#the-manifest).
 
 To save the result, add `--out-dir DIR --export markdown,csv,json,pdf`. `--format json` prints it as JSON.
 

@@ -1,0 +1,10 @@
+groups:
+  - label: FP32
+    path: out/fp32
+  - label: FP16
+    path: out/fp16
+
+config:
+  warmup_steps: 20
+  gates:
+    mean_step_ms: 5.0

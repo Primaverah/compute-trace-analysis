@@ -28,7 +28,7 @@ from cta.analysis import step_slicing
 _XPROF_HEAD_RE = re.compile(r'\{\s*"displayTimeUnit"\s*:\s*"ns"')
 
 
-@plugins.register_adapter("kineto", version="2.12")
+@plugins.register_adapter("kineto", version="2.13")
 class KinetoAdapter:
     """Reads PyTorch Profiler (Kineto) Chrome traces, one file per rank.
 
@@ -38,7 +38,7 @@ class KinetoAdapter:
     """
 
     format_name = "kineto"
-    version = "2.12"
+    version = "2.13"
 
     def detect(self, path: pathlib.Path) -> bool:
         """Returns whether a file looks like a Kineto Chrome trace.
@@ -293,7 +293,7 @@ def _ingest_shard(
         )
         # Range id -1 (no enclosing op) indexes the trailing "".
         names_with_blank = np.array([*names, ""], dtype=object)
-        op_codes = np.append(columns["op_name"], -1)
+        op_codes = np.append(columns["op_name"], [-1])
         has_launch = launch_thread >= 0
         scopes = np.where(has_launch, names_with_blank[op_codes[op_ids]], "")
         scope_paths = np.where(

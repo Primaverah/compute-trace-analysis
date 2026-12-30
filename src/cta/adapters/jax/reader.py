@@ -200,7 +200,7 @@ def _read_programs(path: pathlib.Path | None) -> _hlo.Programs:
     return _hlo.Programs({}, None)
 
 
-@plugins.register_adapter("jax", version="2.6")
+@plugins.register_adapter("jax", version="2.7")
 class JaxAdapter:
     """Reads JAX profiler traces into kernels, steps and runtime tables.
 
@@ -210,7 +210,7 @@ class JaxAdapter:
     """
 
     format_name = "jax"
-    version = "2.6"
+    version = "2.7"
 
     def detect(self, path: pathlib.Path) -> bool:
         """Checks whether a file is a JAX/XProf or Perfetto profiler trace.

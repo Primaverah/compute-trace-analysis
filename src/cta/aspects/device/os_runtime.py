@@ -78,11 +78,10 @@ class OsRuntimeAspect(plugins.Aspect):
                     float(osrt_calls["duration_ns"].to_numpy().sum() / 1e6)
                 )
                 lower_name = pl.col("name").str.to_lowercase()
-                lock_calls = osrt_calls.filter(
-                    lower_name.str.contains(_LOCK_CALL_PATTERN)
-                )
+                is_lock = lower_name.str.contains(_LOCK_CALL_PATTERN)
+                lock_calls = osrt_calls.filter(is_lock)
                 poll_calls = osrt_calls.filter(
-                    lower_name.str.contains(_POLL_CALL_PATTERN)
+                    ~is_lock & lower_name.str.contains(_POLL_CALL_PATTERN)
                 )
                 metric_values["lock_sync_ms"].append(
                     float(lock_calls["duration_ns"].to_numpy().sum() / 1e6)
@@ -98,20 +97,20 @@ class OsRuntimeAspect(plugins.Aspect):
                     float(osrt_calls["calls"].to_numpy().sum())
                 )
                 trial_calls.append(
-                    osrt_calls.with_columns(
+                    osrt_calls.select(
+                        "name",
                         (pl.col("duration_ns").cast(pl.Float64) / 1e6).alias(
                             "duration_ms"
-                        )
-                    ).select("name", "duration_ms", "calls")
+                        ),
+                        pl.col("calls").cast(pl.Float64),
+                    )
                 )
             trials.append(metric_values)
+            # Sum all shards, then divide by the same trials as the summary.
             call_totals.append(
                 pl.concat(trial_calls)
                 .group_by("name")
-                .agg(
-                    pl.col("duration_ms").mean(),
-                    pl.col("calls").mean().round(0).cast(pl.Int64),
-                )
+                .agg(pl.col("duration_ms", "calls").sum() / len(trial_calls))
                 if trial_calls
                 else pl.DataFrame({"name": [], "duration_ms": [], "calls": []})
             )

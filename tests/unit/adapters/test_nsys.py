@@ -145,6 +145,7 @@ def test_kernel_attributed_to_launching_step_not_gpu_time(
     assert kernels["step"].to_list() == [0, 1]
 
 
+@pytest.mark.filterwarnings("error::FutureWarning")
 def test_scope_is_innermost_range_even_after_sibling_ended(
     tmp_path: pathlib.Path,
 ) -> None:

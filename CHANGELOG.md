@@ -4,6 +4,8 @@
 
 - A plugin registered before the first lookup could be replaced by the built-in it was meant to override, and so could an installed plugin for the `perf` profiler. A plugin now replaces a built-in of the same name whichever is imported first, and keeps its position and aliases. Threads that made the first lookups at the same time could also miss plugins, as could every lookup after a failed import. Lookups now wait until all plugins are loaded, and the next one retries a failed import (#42).
 
+- On NumPy 2.6, looking up steps and scopes could emit a `FutureWarning` or fail when warnings were treated as errors. JAX, Kineto and Nsight Systems traces now keep the same step and scope assignments without the warning (#156).
+
 - The Kineto and JAX JSON readers could silently replace a `}` closing the events array with `]`. They now reject mismatched brackets in the trace structure. Kineto 2.13 and JAX 2.7 refresh cached tables so previously accepted traces are checked again (#29).
 
 - Rows with the same value came out in a different order on each run, so two JSON reports of the same traces could differ. In one TensorRT comparison 59 of the 187 rows of `by_layer` could move. The hotspot tables of the `cpu` aspect and the `roofline_<label>` tables changed order as well. The `share_pct` of a single run could differ in its last digits, because the total was added up in that changing order. Rows with equal values are now sorted by name, `roofline_<label>` by kernel time and the `matrix_<label>` tables of `traffic_matrix` by rank, and the total is added up in name order (#146).

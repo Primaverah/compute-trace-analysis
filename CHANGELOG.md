@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Comparing manifest groups with the same label could fail with a Polars traceback. The comparison now stops before ingesting traces and names the duplicate label (#154).
+
 ## 0.2.0 - 2026-12-30
 
 The first release on PyPI. Many of the numbers CTA reports are corrected, so results can differ from 0.1.
@@ -55,8 +57,6 @@ The first release on PyPI. Many of the numbers CTA reports are corrected, so res
 - Newer JAX versions name collectives after their functions, such as `ppermute.3` or `psum_invariant.28`. On the CPU backend these were counted as compute and missing from the `network` aspect. They are now found by their HLO opcode. The jax adapter's version is now 2.5, so traces are ingested again once (#82).
 
 - The JAX adapter counted the small host-to-device copies that XLA makes before an all-reduce as collectives, because they carry the name of its HLO op. In one two-GPU capture they were 96 of the 114 calls in `network_ops`, and their time was in the `comm` category. Copies and memory sets are now always `memcpy` (#81).
-
-- Comparing manifest groups with the same label could fail with a Polars traceback. The comparison now stops before ingesting traces and names the duplicate label (#154).
 
 - The `topk` plot cuts names to 32 characters, and kernels with the same first 32 were drawn on top of each other, so only the longest bar could be seen. In one Kineto capture the top 20 kernels took up 15 rows. Such names now get a number, as in `sm80_xmma_gemm_f32f32_f32f32_f32 #4`, and `(anonymous namespace)::` is left out of the labels (#139).
 

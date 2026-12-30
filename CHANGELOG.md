@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Missing traces and invalid export paths could print a traceback; the CLI now reports the path and exits with code 2. Unsupported report formats fail before analysis. Plotting a manifest now respects an explicit cache directory instead of ignoring it, and a profiler killed by a signal returns the shell-compatible exit code (#53).
+
 - A misplaced gate could silently disable a regression check. Unknown keys under `config` and at the top level of a manifest now raise an error, even if their value is null or they only hold a YAML anchor. Manifest gates accept percentages such as `"+5%"` just like `--gate`. Both `cta compare` and `cta plot` now reject boolean thresholds such as `true`, which used to mean 1% (#52).
 
 - Null YAML options, group IDs, labels and tags now use their defaults. Passing a trial group to `analyze` or `compare` now honors explicit labels without changing the original group. In `resolve_trial_group`, an empty label or tag mapping clears that field for every source type (#52).
@@ -67,8 +69,6 @@ The first release on PyPI. Many of the numbers CTA reports are corrected, so res
 - The `topk` plot cuts names to 32 characters, and kernels with the same first 32 were drawn on top of each other, so only the longest bar could be seen. In one Kineto capture the top 20 kernels took up 15 rows. Such names now get a number, as in `sm80_xmma_gemm_f32f32_f32f32_f32 #4`, and `(anonymous namespace)::` is left out of the labels (#139).
 
 - `cta plot` only rejected an unknown `--format` when it saved the figure, after reading and analysing the whole trace. It now checks the format first. It also accepted Matplotlib formats that the help does not list, such as `gif` and `eps`; only `pdf`, `svg` and `png` are accepted now (#136).
-
-- Missing traces and invalid export paths could print a traceback; the CLI now reports the path and exits with code 2. Unsupported report formats fail before analysis. Plotting a manifest now respects an explicit cache directory instead of ignoring it, and a profiler killed by a signal returns the shell-compatible exit code (#53).
 
 - `cta profile tensorrt` used to add `--separateProfileRun` even on TensorRT 11, where separate profiling is always enabled and the flag is deprecated. CTA now omits the flag only when the selected `trtexec` help marks it deprecated or lists `--exportProfile` without it. If the help probe fails or is inconclusive, the flag is retained to preserve timing exports on older versions and let the capture report startup errors normally (#124).
 

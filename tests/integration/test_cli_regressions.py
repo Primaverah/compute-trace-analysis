@@ -380,7 +380,7 @@ def test_missing_trace_has_clean_error(
     paths = [missing] if command == "inspect" else [missing, missing]
     result = cli_runner.invoke(cli_app.app, [command, *paths])
     assert result.exit_code == 2, result.exception
-    assert "absent" in result.stderr
+    assert "absent" in result.stderr.replace("\n", "")
     assert "Traceback" not in result.stderr
 
 
@@ -797,5 +797,5 @@ def test_existing_file_is_not_an_output_directory(
         [command, *paths, "--cache-dir", str(cache), "-o", str(target)],
     )
     assert result.exit_code == 2, result.exception
-    assert "existing-file" in result.stderr
+    assert "existing-file" in result.stderr.replace("\n", "")
     assert "Traceback" not in result.stderr

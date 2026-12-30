@@ -694,3 +694,143 @@ def test_step_at_epoch_keeps_launched_and_unmatched_ops(
     kernels, _, _, _ = jax_reader._ingest_shard(cols, 0, str(path))
     assert kernels["start_ns"].to_list() == [start, start + 1, start + 50]
     assert kernels["step"].to_list() == [7, 7, 7]
+
+
+I64_MAX = 2**63 - 1
+I64_MIN = -(2**63)
+_EXECUTE = b"CommonPjRtLoadedExecutable::Execute (m)"
+
+# Track, event name, text annotation and columns of every kind of row.
+TIMED_ROWS: dict[str, tuple[bytes, bytes, tuple[bytes, bytes], str]] = {
+    "op": (b"/device:GPU:0", b"kernel", (b"hlo_op", b"dot.1"), "op"),
+    "host_op": (b"/host:CPU", b"dot", (b"hlo_op", b"dot.1"), "op"),
+    "step": (b"/host:CPU", b"train", (b"step_num", b"3"), "step"),
+    "api_call": (b"/host:CPU", b"call", (b"correlation_id", b"9"), "rcall"),
+    "execution": (b"/host:CPU", _EXECUTE, (b"name", b"jit_f"), "exec"),
+}
+
+
+def _write_xplane_event(
+    path: pathlib.Path,
+    track: bytes,
+    name: bytes,
+    stat: tuple[bytes, bytes],
+    times: tuple[int, int, int],
+) -> None:
+    line_ns, offset_ns, duration_ns = times
+    event = (
+        _vi(1, 1)
+        + _vi(2, offset_ns * 1000)
+        + _vi(3, duration_ns * 1000)
+        + _ld(4, _vi(1, 1) + _ld(5, stat[1]))
+    )
+    line = _vi(1, 5) + _ld(2, b"Stream #1") + _vi(3, line_ns) + _ld(4, event)
+    plane = (
+        _ld(2, track)
+        + _ld(3, line)
+        + _ld(4, _vi(1, 1) + _ld(2, _vi(1, 1) + _ld(2, name)))
+        + _ld(5, _vi(1, 1) + _ld(2, _vi(1, 1) + _ld(2, stat[0])))
+    )
+    path.write_bytes(_ld(1, plane))
+
+
+def _write_perfetto_slice(
+    path: pathlib.Path,
+    track: bytes,
+    name: bytes,
+    note: tuple[bytes, bytes],
+    start_ns: int,
+    duration_us: int,
+) -> None:
+    process = _ld(3, _vi(1, 1) + _ld(6, track))
+    descriptor = _ld(60, _vi(1, 7) + _ld(2, b"Stream #1") + process)
+    event = (
+        _vi(11, 7)
+        + _ld(23, name)
+        + _ld(4, _ld(10, note[0]) + _ld(6, note[1]))
+        + _ld(6, _vi(2, ord("X")) + _vi(3, duration_us))
+    )
+    packet = _vi(8, start_ns) + _vi(10, 1) + _ld(11, event)
+    path.write_bytes(_ld(1, descriptor) + _ld(1, packet))
+
+
+@pytest.mark.parametrize("row", TIMED_ROWS)
+@pytest.mark.parametrize(
+    ("times", "span"),
+    [
+        ((I64_MAX - 5, 2, 3), (I64_MAX - 3, I64_MAX)),
+        ((I64_MIN + 1, -1, 3), (I64_MIN, I64_MIN + 3)),
+        ((I64_MAX - 5, 3, 3), None),
+        ((I64_MAX, 1, 3), None),
+        ((I64_MIN, -1, 3), None),
+    ],
+)
+def test_xplane_times_fit_in_an_int64_or_are_refused(
+    tmp_path: pathlib.Path,
+    row: str,
+    times: tuple[int, int, int],
+    span: tuple[int, int] | None,
+) -> None:
+    track, name, stat, column = TIMED_ROWS[row]
+    path = tmp_path / "t.xplane.pb"
+    _write_xplane_event(path, track, name, stat, times)
+    if span is None:
+        with pytest.raises(ValueError, match="does not fit in 64 bits") as info:
+            _parser.read_jax(str(path), "xplane")
+        assert repr(name.decode()) in str(info.value)
+        return
+    columns = _parser.read_jax(str(path), "xplane")
+    assert columns[f"{column}_start"].tolist() == [span[0]]
+    assert columns[f"{column}_end"].tolist() == [span[1]]
+
+
+@pytest.mark.parametrize("row", TIMED_ROWS)
+def test_perfetto_times_fit_in_an_int64_or_are_refused(
+    tmp_path: pathlib.Path, row: str
+) -> None:
+    track, name, note, column = TIMED_ROWS[row]
+    path = tmp_path / "t.pftrace"
+    _write_perfetto_slice(path, track, name, note, I64_MAX - 3000, 3)
+    columns = _parser.read_jax(str(path), "pftrace")
+    assert columns[f"{column}_end"].tolist() == [I64_MAX]
+
+    _write_perfetto_slice(path, track, name, note, I64_MAX - 2999, 3)
+    with pytest.raises(ValueError, match="does not fit in 64 bits"):
+        _parser.read_jax(str(path), "pftrace")
+
+
+def test_an_event_that_is_not_read_may_have_any_time(
+    tmp_path: pathlib.Path,
+) -> None:
+    unused = (b"/host:CPU", b"idle", (b"note", b"x"))
+    xplane = tmp_path / "t.xplane.pb"
+    _write_xplane_event(xplane, *unused, (I64_MAX, 1, 3))
+    perfetto = tmp_path / "t.pftrace"
+    _write_perfetto_slice(perfetto, *unused, I64_MAX, 3)
+    for path in (xplane, perfetto):
+        columns = _parser.read_jax(str(path))
+        assert not any(len(columns[f"{c}_start"]) for c in ("op", "rcall"))
+
+
+def test_a_trace_length_that_does_not_fit_in_64_bits_is_refused(
+    tmp_path: pathlib.Path,
+) -> None:
+    path = tmp_path / "t.xplane.pb"
+    track, name, stat, _ = TIMED_ROWS["op"]
+    frames = []
+    for line_ns in (0, -1, I64_MAX - 3):
+        _write_xplane_event(path, track, name, stat, (line_ns, 0, 3))
+        frames.append(path.read_bytes())
+    at_zero, before_zero, last = frames
+
+    path.write_bytes(at_zero + last)
+    with pytest.warns(RuntimeWarning, match="StepTraceAnnotation"):
+        steps = _ingest_tables(path, tmp_path / "out")["steps"]
+    assert steps["duration_ns"].to_list() == [I64_MAX]
+
+    path.write_bytes(before_zero + last)
+    with (
+        pytest.warns(RuntimeWarning, match="StepTraceAnnotation"),
+        pytest.raises(ValueError, match="trace length does not fit"),
+    ):
+        _ingest_tables(path, tmp_path / "out")

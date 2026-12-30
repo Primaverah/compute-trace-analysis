@@ -333,4 +333,4 @@ def step_of(times_ns: np.ndarray, steps: pl.DataFrame | None) -> np.ndarray:
     )
     rows = intervals.innermost_range(ranges, times_ns)
     # Row -1 (no step) indexes the trailing -1.
-    return np.append(steps["step"].to_numpy(), -1)[rows].astype(np.int32)
+    return np.append(steps["step"].to_numpy(), [-1])[rows].astype(np.int32)

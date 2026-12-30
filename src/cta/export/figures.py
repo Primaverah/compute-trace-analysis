@@ -32,6 +32,8 @@ def _write_figures(
 
 
 for _extension in ("pdf", "svg", "png"):
-    writers.register_writer(_extension)(
-        functools.partial(_write_figures, extension=_extension)
+    writers.WRITERS.register(
+        _extension,
+        functools.partial(_write_figures, extension=_extension),
+        module=__name__,
     )

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A CTA bundle could list a table outside its own folder, and CTA copied that file into its cache, whatever it was. Reading such a bundle is now an error. This includes tables behind a symbolic link that leads out of the folder, so copy those into the bundle. `cta cache clear` removes files that were copied before (#44).
+
 - `cta plot --kind topk` could not draw a cProfile or perf bundle and stopped with `No entity breakdown table`. It now shows the Python or native functions that take the most time, or that changed the most between two runs.
 
 - The legend of `cta plot --kind timeline` covered the bars. It is now next to them.

@@ -152,6 +152,69 @@ def test_malformed_and_missing_table_manifest_errors(
         )
 
 
+def _write_manifest(
+    bundle_dir: pathlib.Path, tables: dict[str, object]
+) -> pathlib.Path:
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    manifest = bundle_dir / cta_reader.MANIFEST_NAME
+    manifest.write_text(
+        json.dumps({"cta_profile_version": 1, "tables": tables})
+    )
+    return manifest
+
+
+@pytest.mark.parametrize(
+    "entry", ["parent", "absolute", "linked file", "linked folder"]
+)
+@pytest.mark.parametrize("shards", [1, 2])
+def test_table_outside_the_bundle_is_not_copied(
+    tmp_path: pathlib.Path, entry: str, shards: int
+) -> None:
+    outside = tmp_path / "other" / "outside.parquet"
+    outside.parent.mkdir()
+    pl.DataFrame({"secret": [1]}).write_parquet(outside)
+    manifests = []
+    for shard in range(shards):
+        bundle_dir = tmp_path / f"bundle{shard}"
+        bundle_dir.mkdir()
+        (bundle_dir / "link.parquet").symlink_to(outside)
+        (bundle_dir / "tables").symlink_to(
+            outside.parent, target_is_directory=True
+        )
+        path = {
+            "parent": "../other/outside.parquet",
+            "absolute": str(outside),
+            "linked file": "link.parquet",
+            "linked folder": "tables/outside.parquet",
+        }[entry]
+        manifests.append(_write_manifest(bundle_dir, {"steps": path}))
+    artifact = cta.TraceArtifact(format="cta", paths=tuple(manifests))
+    adapter = cta_reader.CtaBundleAdapter()
+
+    with pytest.raises(ValueError, match="'steps' is outside the bundle"):
+        adapter.ingest(artifact, tmp_path / "out")
+    with pytest.raises(ValueError, match="'steps' is outside the bundle"):
+        cache.CacheStore(tmp_path / "cache").get_or_ingest(artifact, adapter)
+
+    assert not list(tmp_path.glob("out/*"))
+    assert not list(tmp_path.glob("cache/**/*.parquet"))
+
+
+def test_bundle_reached_through_a_linked_folder_is_read(
+    tmp_path: pathlib.Path,
+) -> None:
+    bundle_dir = _write_nsys_cta_bundle(tmp_path, "bundle")
+    link = tmp_path / "link"
+    link.symlink_to(bundle_dir, target_is_directory=True)
+    artifact = cta.TraceArtifact(
+        format="cta", paths=(link / cta_reader.MANIFEST_NAME,)
+    )
+
+    tables = cta_reader.CtaBundleAdapter().ingest(artifact, tmp_path / "out")
+
+    assert "kernels" in tables
+
+
 def test_cross_profiler_and_bundle_vs_raw_compare(
     tmp_path: pathlib.Path,
 ) -> None:

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A misplaced gate could silently disable a regression check. Unknown keys under `config` now raise an error, even if their value is null. Manifest gates accept percentages such as `"+5%"` just like `--gate`. Both `cta compare` and `cta plot` now reject boolean thresholds such as `true`, which used to mean 1% (#52).
+- A misplaced gate could silently disable a regression check. Unknown keys under `config` and at the top level of a manifest now raise an error, even if their value is null or they only hold a YAML anchor. Manifest gates accept percentages such as `"+5%"` just like `--gate`. Both `cta compare` and `cta plot` now reject boolean thresholds such as `true`, which used to mean 1% (#52).
 
 - Null YAML options, group IDs, labels and tags now use their defaults. Passing a trial group to `analyze` or `compare` now honors explicit labels without changing the original group. In `resolve_trial_group`, an empty label or tag mapping clears that field for every source type (#52).
 

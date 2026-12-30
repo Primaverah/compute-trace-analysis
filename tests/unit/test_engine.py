@@ -294,6 +294,22 @@ def test_manifest_validates_config_before_skipping_null_values(
         cta.load_manifest(path)
 
 
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ("config:\ngates:\n  latency_ms: 5\n", "gates"),
+        ("config:\n  gates:\nlatency_ms: 5\n", "latency_ms"),
+    ],
+)
+def test_manifest_rejects_a_gate_outside_config(
+    tmp_path: pathlib.Path, options: str, message: str
+) -> None:
+    path = tmp_path / "sweep.yaml"
+    path.write_text(f"groups: []\n{options}")
+    with pytest.raises(ValueError, match=message):
+        cta.load_manifest(path)
+
+
 def test_manifest_defaults_null_group_ids_and_labels(
     tmp_path: pathlib.Path,
 ) -> None:

@@ -99,10 +99,11 @@ def load_manifest(
     Raises:
         FileNotFoundError: A trial path does not exist or its glob matches
             no file.
-        ValueError: The manifest has no top-level ``groups`` list, a group
-            has neither ``path`` nor ``trials``, a config key is unknown, a
-            gate threshold is invalid, ``config.allow_missing_gates`` is
-            not a boolean, or ``config.cost`` is incomplete or invalid.
+        ValueError: The manifest has no top-level ``groups`` list or an
+            unknown top-level key, a group has neither ``path`` nor
+            ``trials``, a config key is unknown, a gate threshold is
+            invalid, ``config.allow_missing_gates`` is not a boolean, or
+            ``config.cost`` is incomplete or invalid.
     """
     manifest_path = pathlib.Path(path).resolve()
     base_dir = manifest_path.parent
@@ -115,6 +116,13 @@ def load_manifest(
     if not isinstance(manifest, dict) or "groups" not in manifest:
         raise ValueError(
             f"Manifest {manifest_path} must define a top-level 'groups' list"
+        )
+
+    stray = [str(key) for key in manifest if key not in ("groups", "config")]
+    if stray:
+        raise ValueError(
+            f"Unknown manifest key(s): {', '.join(stray)}. Only 'groups' and "
+            "'config' are allowed at the top level"
         )
 
     groups: list[models.TrialGroup] = []
